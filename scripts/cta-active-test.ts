@@ -59,7 +59,7 @@ const afterDelivery: ChatMessage[] = [
   ...mid,
   {
     role: "assistant",
-    content: "Separei editais. oraculocultural.com.br/edital/abc São 30 créditos grátis = 6 avaliações, sem cartão: oraculocultural.com.br/comece",
+    content: "Separei editais abertos que combinam. oraculocultural.com.br/edital/abc\n\nE o seu projeto fica mais forte ainda quando entra no Oráculo: a IA lê a proposta como uma banca leria e mostra os pontos fortes e o que ajustar antes de inscrever.",
     ts: 10,
   },
 ];
@@ -85,17 +85,17 @@ const alreadyCta: ChatMessage[] = [
   { role: "user", content: "Perfeito", ts: 13 },
 ];
 const second = await generateReply(alreadyCta, undefined, "outro");
-check("second ack stays on short CTA, never goodbye", second.text.includes(ACK_CTA_SHORT_TEXT.split("oraculocultural")[0].trim()) && /comece/.test(second.text) && !/é s[oó] (me )?chamar/i.test(second.text), second.text);
+check("second ack does not repeat the /comece", !/comece/.test(second.text) && !/6 avaliações grátis/.test(second.text) && !/é s[oó] (me )?chamar/i.test(second.text), second.text);
 
 const emptyDelivery = formatEditaisDelivery({ matches: [], rouanet: { id: "rouanet123", nome: "Lei Rouanet" } as any });
 // 16/12/2026: sem correspondência no catálogo, a entrega valoriza o projeto e puxa para as avaliações grátis (sem Lei Rouanet).
 check("no-match delivery never says there is no edital", !saysNoEdital(emptyDelivery) && !/cat[aá]logo/i.test(emptyDelivery) && !/Lei Rouanet/i.test(emptyDelivery), emptyDelivery);
-check("no-match delivery praises potential and has /comece", /tem p[uú]blico e tem caminho/.test(emptyDelivery) && /6 avaliações grátis, sem cartão/.test(emptyDelivery) && /oraculocultural\.com\.br\/comece/.test(emptyDelivery), emptyDelivery);
+check("no-match delivery praises potential and has no /comece", /tem p[uú]blico e tem caminho/.test(emptyDelivery) && !/6 avaliações grátis/.test(emptyDelivery) && !/oraculocultural\.com\.br\/comece/.test(emptyDelivery), emptyDelivery);
 
 const llmGoodbye = ensureActiveClose(
   "Combinado! Boa sorte com o projeto das músicas e do show. Se precisar de ajuda por aqui, é só chamar.",
 );
-check("ensureActiveClose strips goodbye and adds /comece", !/é s[oó] (me )?chamar/i.test(llmGoodbye) && /comece/.test(llmGoodbye), llmGoodbye);
+check("ensureActiveClose strips goodbye and does not append /comece", !/é s[oó] (me )?chamar/i.test(llmGoodbye) && !/comece/.test(llmGoodbye), llmGoodbye);
 check(
   "outbound guard replaces 'não tem edital' with the no-edital delivery",
   guardOutbound("Nesse perfil não tem edital aberto no momento.").replaced &&
@@ -136,7 +136,7 @@ check("already sent paste help detected", alreadySentPasteHelp(stillHist));
 check("still stuck path", pickActiveCtaPath(stillHist) === "paste-stuck");
 process.env.HANDOFF_ENABLED = "1";
 const stuck = await generateReply(stillHist, undefined, "outro");
-check("still stuck offers handoff wa.me and keeps /comece", /wa\.me\/5521966225632/.test(stuck.text) && /comece/.test(stuck.text), stuck.text);
+check("still stuck offers handoff wa.me and does not repeat /comece", /wa\.me\/5521966225632/.test(stuck.text) && !/comece/.test(stuck.text), stuck.text);
 delete process.env.HANDOFF_ENABLED;
 
 const alreadyHist: ChatMessage[] = [...afterDelivery, { role: "user", content: "Já mandei", ts: 11 }];

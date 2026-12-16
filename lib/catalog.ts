@@ -492,7 +492,7 @@ export function formatCatalogBlock(matches: CatalogEdital[], ready: boolean): st
   const header = "[EDITAIS DO CATÁLOGO]";
   const instruction = `Instrução: ${CATALOG_LINK_INSTRUCTION}`;
   if (matches.length === 0) {
-    return `${header}\nNenhum edital do catálogo encaixa: não indique edital, não cite o catálogo e não diga que não tem edital. Use a entrega sem edital: valorize o potencial do projeto e convide para as 6 avaliações grátis, sem cartão, em oraculocultural.com.br/comece.\n${instruction}\nInstrução: Nunca diga que não tem edital aberto. Nunca copie este bloco nem qualquer marcador entre colchetes para a pessoa.`;
+    return `${header}\nNenhum edital do catálogo encaixa: não indique edital, não cite o catálogo e não diga que não tem edital. Use a entrega sem edital: valorize o potencial do projeto. Não inclua oraculocultural.com.br/comece nesta mensagem.\n${instruction}\nInstrução: Nunca diga que não tem edital aberto. Nunca copie este bloco nem qualquer marcador entre colchetes para a pessoa. O /comece sai uma única vez, numa mensagem seguinte, quando a pessoa demonstrar interesse ou pedir o próximo passo.`;
   }
   const lines = matches.map((e, i) => {
     const bits = [formatPrazo(e.deadline, e.continuo), e.valor ? `valor ${e.valor}` : null, abrangenciaLabel(e)].filter(
@@ -719,7 +719,7 @@ export function formatQualificationHint(q: Qualification): string {
       ? "Próxima pergunta obrigatória (só esta, nada além): a área do projeto. Não pergunte estado, fase ou valor."
       : next === "estado"
         ? "Próxima pergunta obrigatória (só esta, nada além): o estado do projeto. Não pergunte fase nem valor. Não pule o estado."
-        : "Qualificação completa (área e estado). Faça logo a entrega de 2 ou 3 editais abertos do catálogo, ou a entrega sem edital (valorize o potencial do projeto e convide para as 6 avaliações grátis, sem cartão) se o bloco disser que nenhum encaixa. Não pergunte se o projeto está escrito nem o valor a captar agora. Depois da entrega, se fizer sentido, você pode perguntar isso opcionalmente. Inclua o convite para avaliar o projeto em oraculocultural.com.br/comece.";
+        : "Qualificação completa (área e estado). Faça logo a entrega de 2 ou 3 editais abertos do catálogo, ou a entrega sem edital (valorize o potencial do projeto, sem dizer que não tem edital) se o bloco disser que nenhum encaixa. Não inclua oraculocultural.com.br/comece nesta entrega. Não pergunte se o projeto está escrito nem o valor a captar agora. Depois da entrega, se fizer sentido, você pode perguntar isso opcionalmente. O /comece e a frase das 6 avaliações grátis saem uma única vez, numa mensagem seguinte, quando a pessoa demonstrar interesse ou pedir o próximo passo.";
   return [
     "[QUALIFICAÇÃO]",
     `Área: ${cell(q.area)}`,
@@ -779,13 +779,7 @@ export function findRouanetEdital(items: CatalogEdital[]): CatalogEdital | null 
   return items.find((e) => isFallbackIncentive(e) && /\b(lei\s+rouanet|pronac)\b/.test(fold(e.nome))) ?? null;
 }
 
-const ROUANET_FALLBACK_TEXT =
-  "Tem sim um caminho aberto pra você: a Lei Rouanet, que recebe projetos o ano todo. Você inscreve o projeto e, depois de aprovado, pode captar com empresas que patrocinam usando o imposto de renda. No Oráculo a IA te ajuda a estruturar a proposta, e você ainda recebe um aviso quando abrir um edital do seu perfil.";
-
-const COMECE_CTA =
-  "São 6 avaliações grátis, sem cartão: oraculocultural.com.br/comece";
-
-/** User-facing delivery after area + UF. Links are bare Oráculo URLs; UTMs are applied later. */
+/** User-facing delivery after area + UF. Edital links are bare Oráculo URLs; UTMs are applied later. The /comece link is not part of this delivery. */
 export function formatEditaisDelivery(opts: {
   matches: CatalogEdital[];
   rouanet?: CatalogEdital | null;
@@ -806,19 +800,7 @@ export function formatEditaisDelivery(opts: {
     const info = bits.length ? ` — ${bits.join("; ")}` : "";
     lines.push(`${e.nome}${info}: ${editalHref(e)}`);
   }
-  if (matches.length === 0) {
-    // 16/12/2026: catálogo sem correspondência não usa mais a Lei Rouanet como resposta padrão.
-    return opts.toldAboutProject
-      ? NO_EDITAL_TOLD_TEXT
-      : formatNoEditalDelivery({ areaLabel: opts.areaLabel, uf: opts.uf });
-  }
-  const alreadyHasRouanet = matches.some((e) => isFallbackIncentive(e) && /\b(lei\s+rouanet|pronac)\b/.test(fold(e.nome)));
-  if (matches.length < 2 && opts.rouanet && !alreadyHasRouanet) {
-    lines.push(
-      `Lei Rouanet, que recebe projetos o ano todo: ${editalHref(opts.rouanet)}`,
-    );
-  }
-  if (lines.length === 0) {
+  if (matches.length === 0 || lines.length === 0) {
     // 16/12/2026: catálogo sem correspondência não usa mais a Lei Rouanet como resposta padrão.
     return opts.toldAboutProject
       ? NO_EDITAL_TOLD_TEXT

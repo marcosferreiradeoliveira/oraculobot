@@ -3,8 +3,6 @@ import {
   alreadyDeliveredEditais,
   buildCatalogBlock,
   extractQualification,
-  findRouanetEdital,
-  fetchCatalog,
   formatEditaisDelivery,
   isEditaisQualificationReady,
   nextQualificationSlot,
@@ -19,6 +17,7 @@ import {
   formatRewriteReply,
   formatUrlShareReply,
   ensureActiveClose,
+  enforceComeceWindow,
   pickActiveCtaPath,
 } from "./cta.js";
 import { formatDemoOfferMessage, shouldOfferDemo } from "./demoOffer.js";
@@ -33,6 +32,9 @@ import {
   formatMediaOnlyTextReply,
   guardOutbound,
   isMediaInbound,
+  rouanetAllowed,
+  stripRepeatedExplanations,
+  suppressDisallowedRouanet,
   NO_CHAT_EVALUATION_TEXT,
   NO_EDITAL_TOLD_TEXT,
   ROUANET_LATER_TEXT,
@@ -85,7 +87,7 @@ export const EDITAIS_CTA_OPENING =
 
 export const EDITAIS_UF_QUESTION = "E em qual estado o projeto acontece? É para eu filtrar os editais daí.";
 
-const EDITAIS_CTA_HINT = `[PEDIDO] A pessoa tocou ou escreveu "Quero ver editais". Entre direto no fluxo de editais: qualifique só com área e estado (UF), uma pergunta por vez, e entregue em seguida 2 ou 3 editais abertos do bloco [EDITAIS DO CATÁLOGO], com o link do Oráculo que veio no bloco, mais o convite para avaliar o projeto em oraculocultural.com.br/comece. Se o bloco estiver vazio ou disser que nenhum encaixa, use a entrega sem edital (valorize o potencial do projeto e convide para as 6 avaliações grátis, sem cartão, no /comece). Não pergunte se o projeto está escrito nem o valor a captar antes da entrega. NÃO pergunte se ela já criou a conta. Nunca mande link que não seja oraculocultural.com.br.`;
+const EDITAIS_CTA_HINT = `[PEDIDO] A pessoa tocou ou escreveu "Quero ver editais". Entre direto no fluxo de editais: qualifique só com área e estado (UF), uma pergunta por vez, e entregue em seguida 2 ou 3 editais abertos do bloco [EDITAIS DO CATÁLOGO], com o link do Oráculo que veio no bloco. Não inclua oraculocultural.com.br/comece nesta entrega. O /comece sai uma única vez, numa mensagem seguinte, quando a pessoa demonstrar interesse ou pedir o próximo passo. Se o bloco estiver vazio ou disser que nenhum encaixa, use a entrega sem edital (valorize o potencial do projeto, sem dizer que não tem edital e sem o /comece). Não pergunte se o projeto está escrito nem o valor a captar antes da entrega. NÃO pergunte se ela já criou a conta. Nunca mande link que não seja oraculocultural.com.br.`;
 
 
 const COMECE_RE = /oraculocultural\.com\.br\/comece/i;
@@ -106,23 +108,34 @@ export function shouldOfferSignupHelp(history: ChatMessage[]): boolean {
   return true;
 }
 
+const CONTINUE_LINE = "Pode me contar mais, que eu sigo daqui.";
+
+/**
+ * Trava única antes do envio: marcadores, explicação repetida, /comece só no fechamento.
+ */
+export function shapeOutbound(text: string, history: ChatMessage[] = [], origem: ConversaOrigem = "outro"): string {
+  const guarded = guardOutbound(sanitizeReply(text), history);
+  if (guarded.stripped || guarded.replaced) {
+    console.info(JSON.stringify({ event: "outbound_guard", stripped: guarded.stripped, replaced: guarded.replaced, reasons: guarded.reasons }));
+  }
+  const noRouanet = suppressDisallowedRouanet(guarded.text, history);
+  const deduped = stripRepeatedExplanations(noRouanet, history);
+  const windowed = enforceComeceWindow(deduped, history);
+  return applyOraculoUtms(windowed, origem).trim();
+}
+
 function finishReply(
   text: string,
   origem: ConversaOrigem,
   extra?: { handoff?: true; summary?: string; demoOffered?: boolean },
   history: ChatMessage[] = [],
 ): BotReply {
-  // Travas de saída (16/12): tira marcadores internos e troca ausência de edital, "catálogo" ou parecer pelo texto de reserva.
-  const guarded = guardOutbound(sanitizeReply(text), history);
-  if (guarded.stripped || guarded.replaced) {
-    console.info(JSON.stringify({ event: "outbound_guard", stripped: guarded.stripped, replaced: guarded.replaced, reasons: guarded.reasons }));
-  }
-  const cleaned = applyOraculoUtms(guarded.text, origem);
+  const shaped = shapeOutbound(text, history, origem);
   if (extra?.handoff) {
     const fallback = isHandoffEnabled() ? HANDOFF_LEAD_MESSAGE : HANDOFF_MESSAGE;
-    return { text: cleaned || fallback, handoff: true, summary: extra.summary, demoOffered: extra.demoOffered };
+    return { text: shaped || fallback, handoff: true, summary: extra.summary, demoOffered: extra.demoOffered };
   }
-  return { text: cleaned, handoff: false, demoOffered: extra?.demoOffered };
+  return { text: shaped || CONTINUE_LINE, handoff: false, demoOffered: extra?.demoOffered };
 }
 
 function immediateHandoff(last: string): boolean {
@@ -198,11 +211,13 @@ export async function generateReply(
     }
     return finishReply(delivery, origem, undefined, history);
   }
-  // Lei Rouanet só depois da entrega sem edital, se a pessoa perguntar de edital aberto ou insistir.
+  // Lei Rouanet só depois da entrega sem edital, se a pessoa perguntar de edital aberto.
+  // Reciclagem, ONG pequena e tema fora da cultura não recebem esse texto.
   if (
     alreadySentNoEditalDelivery(history) &&
     !alreadySentRouanetLater(history) &&
-    asksAboutOpenEditais(last)
+    asksAboutOpenEditais(last) &&
+    rouanetAllowed(history)
   ) {
     return finishReply(ROUANET_LATER_TEXT, origem, undefined, history);
   }
@@ -249,13 +264,9 @@ async function buildEditaisDelivery(
   qualification: ReturnType<typeof extractQualification>,
 ) {
   const { matches } = await buildCatalogBlock({ area: qualification.area, uf: qualification.uf });
-  // Always fetch the catalog so we can attach Rouanet when fewer than 2 matches.
-  const items = await fetchCatalog().catch(() => []);
-  const rouanet = findRouanetEdital(items);
   const areaLabel = areaLabelFromHistory(history, qualification.area);
   return formatEditaisDelivery({
     matches,
-    rouanet,
     areaLabel,
     uf: qualification.uf,
     toldAboutProject: toldAboutProject(history),

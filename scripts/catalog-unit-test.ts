@@ -211,7 +211,7 @@ const delivery = formatEditaisDelivery({
   areaLabel: "hip hop",
   uf: "SP",
 });
-check("delivery has two or more Oráculo edital links plus /comece", (delivery.match(/oraculocultural\.com\.br\/edital\//g) || []).length >= 2 && delivery.includes("oraculocultural.com.br/comece"));
+check("delivery lists the catalog match, without a Rouanet pad or /comece", delivery.includes("oraculocultural.com.br/edital/abc123") && !/lei rouanet/i.test(delivery) && !delivery.includes("oraculocultural.com.br/comece"));
 check("delivery does not ask phase or value", !/escrito|ideia|captar|faixa de valor/i.test(delivery));
 check("alreadyDelivered detects prior edital links", alreadyDeliveredEditais([{ role: "assistant", content: "veja oraculocultural.com.br/edital/abc", ts: 1 }]) && !alreadyDeliveredEditais([{ role: "assistant", content: "De qual estado é o projeto?", ts: 1 }]));
 

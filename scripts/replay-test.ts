@@ -125,12 +125,17 @@ if (/n[aã]o tem edital aberto/i.test(c4res.reply.text)) {
   console.error("FAIL C4: reply says não tem edital aberto");
   process.exit(1);
 }
-if (!/lei rouanet/i.test(c4res.reply.text) || !/caminho aberto/i.test(c4res.reply.text)) {
-  console.error("FAIL C4: expected new Rouanet fallback wording");
+if (/caminho aberto/i.test(c4res.reply.text) || /oraculocultural\.com\.br\/comece/.test(c4res.reply.text)) {
+  console.error("FAIL C4: empty catalog must not pitch Rouanet or send /comece");
   process.exit(1);
 }
-if (!/utm_campaign=ctwa_nov26/.test(c4res.reply.text)) {
-  console.error("FAIL C4: missing CTWA UTMs");
+const c4HasCatalogLink = /oraculocultural\.com\.br\/(?!comece)/.test(c4res.reply.text);
+if (c4HasCatalogLink && !/utm_campaign=ctwa_nov26/.test(c4res.reply.text)) {
+  console.error("FAIL C4: catalog link missing CTWA UTMs");
+  process.exit(1);
+}
+if (!c4HasCatalogLink && !/tem p[uú]blico e tem caminho|potencial de verdade|fica mais forte/i.test(c4res.reply.text)) {
+  console.error("FAIL C4: expected the no-edital delivery");
   process.exit(1);
 }
 

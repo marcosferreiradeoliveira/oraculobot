@@ -1,10 +1,10 @@
 /**
- * Active next-step CTAs. Fernanda should never close with a goodbye
- * ("qualquer coisa é só chamar") and always point to a concrete step:
- * /comece, an Oráculo edital page, or (if mature) the demo link.
+ * Active next-step CTAs. Fernanda never closes with a goodbye
+ * ("qualquer coisa é só chamar"). The /comece link goes out once,
+ * at the close, after the path was explained.
  */
-import { extractQualification } from "./catalog.js";
-import { NO_CHAT_EVALUATION_TEXT } from "./noEdital.js";
+import { alreadyDeliveredEditais, extractQualification } from "./catalog.js";
+import { NO_CHAT_EVALUATION_TEXT, toldAboutProject } from "./noEdital.js";
 import { isDemoOfferEnabled, isHandoffEnabled } from "./flags.js";
 import { HANDOFF_TEAM_LINK } from "./handoff.js";
 import type { ChatMessage } from "./store.js";
@@ -209,12 +209,11 @@ export function saysNoEdital(text: string): boolean {
 }
 
 /**
- * Safety net for LLM replies: never leave a goodbye without a next step,
- * and never leave a "não tem edital" claim standing.
+ * Tira despedida vazia. Não coloca o /comece: isso é a janela de fechamento.
  */
-export function ensureActiveClose(text: string): string {
+export function ensureActiveClose(text: string, _history: ChatMessage[] = []): string {
   let out = (text || "").trim();
-  if (!out) return COMECE_CTA_LINE;
+  if (!out) return out;
 
   if (looksPassiveClose(out)) {
     out = out
@@ -224,13 +223,151 @@ export function ensureActiveClose(text: string): string {
       )
       .trim();
   }
-
-  // A reply that ends asking something (e.g. the opening "Qual é a área?") already
-  // moves the conversation forward: don't push the /comece link on top of it.
-  if (!hasConcreteCta(out) && !endsWithQuestion(out)) {
-    out = out ? `${out}\n\n${COMECE_CTA_LINE}` : COMECE_CTA_LINE;
-  }
   return out;
+}
+
+const COMECE_TOKEN = "§COMECE§";
+
+const PATH_MARK_RE =
+  /lei rouanet|tem p[uú]blico e tem caminho|tem potencial de verdade|fica mais forte ainda quando entra no or[aá]culo|separei editais/i;
+
+function lastUserText(history: ChatMessage[]): string {
+  for (let i = history.length - 1; i >= 0; i--) {
+    if (history[i].role === "user") return history[i].content || "";
+  }
+  return "";
+}
+
+function tidyOutbound(text: string): string {
+  return (text || "")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .replace(/[ \t]+([,.;!?])/g, "$1")
+    .replace(/:\s*(?=\n|$)/g, "")
+    .replace(/\s+e também\.?\s*$/i, "")
+    .replace(/[ \t]+$/gm, "")
+    .trim();
+}
+
+/** Cidade, estado ou área sozinhos. Responder isso ainda é qualificação, não fechamento. */
+export function isPureQualificationAnswer(text: string): boolean {
+  const t = (text || "").trim();
+  if (!t || t.length > 40) return false;
+  if (/[.?!]/.test(t)) return false;
+  if (/\b(n[aã]o|s[oó]|tamb[eé]m|brasil|nacional|ong|projeto|preciso|quero|link)\b/i.test(t)) return false;
+  const q = extractQualification([{ role: "user", content: t, ts: 1 }]);
+  return Boolean(q.area || q.uf);
+}
+
+export function comeceSendCount(history: ChatMessage[]): number {
+  return history.filter((m) => m.role === "assistant" && /oraculocultural\.com\.br\/comece/i.test(m.content || "")).length;
+}
+
+const HAS_ACCOUNT_RE =
+  /\b(j[aá]\s+(criei|fiz|tenho|possuo|cadastrei|avaliei)|criei\s+(a\s+|minha\s+)?conta|me cadastrei|j[aá]\s+fiz\s+(o\s+)?cadastro|j[aá]\s+estou\s+cadastrad|j[aá]\s+(fiz|tenho)\s+(uma\s+)?avalia[cç][aã]o)\b/i;
+
+/** A pessoa disse que já criou conta, já cadastrou ou já avaliou. */
+export function leadHasAccount(history: ChatMessage[]): boolean {
+  return history.some((m) => m.role === "user" && HAS_ACCOUNT_RE.test(m.content || ""));
+}
+
+export const ALREADY_ACCOUNT_TEXT =
+  "Você já está com a conta. Me conta onde travou: no envio do projeto ou na leitura da avaliação?";
+
+/** A pessoa pediu o link de novo ou disse que perdeu. */
+export function leadWantsLinkAgain(text: string): boolean {
+  return /\b(perdi|perdeu|n[aã]o (achei|encontrei|vi|tenho) o link|manda(?:r)? (?:o |de novo o )?link|cad[eê] o link|link de novo|reenvia(?:r)? o link)\b/i.test(text || "");
+}
+
+export function pathAlreadyExplained(history: ChatMessage[]): boolean {
+  return history.some((m) => {
+    if (m.role !== "assistant") return false;
+    const c = m.content || "";
+    return PATH_MARK_RE.test(c) || alreadyDeliveredEditais([m]);
+  });
+}
+
+/**
+ * O /comece entra nesta resposta só no fechamento: o caminho já foi explicado
+ * (editais ou entrega sem edital), a pessoa não está só informando área/estado,
+ * e o link ainda não saiu. Se já saiu, só volta quando ela pede de novo.
+ */
+export function shouldAttachComece(history: ChatMessage[]): boolean {
+  const last = lastUserText(history);
+  // Conta já criada: não empurra cadastro. O link só volta se ela disser que perdeu.
+  if (leadHasAccount(history)) return leadWantsLinkAgain(last);
+  const sent = comeceSendCount(history) >= 1;
+  if (sent) return leadWantsLinkAgain(last);
+  if (!pathAlreadyExplained(history)) return false;
+  if (isPureQualificationAnswer(last)) return false;
+  const q = extractQualification(history);
+  if (!q.area && !q.uf && !toldAboutProject(history)) return false;
+  return true;
+}
+
+function offerAlreadySent(history: ChatMessage[]): boolean {
+  return history.some((m) => m.role === "assistant" && /6\s+avalia[cç][oõ]es\s+gr[aá]tis/i.test(m.content || ""));
+}
+
+function parkComece(text: string): string {
+  const em = /\bem\s+(?:https?:\/\/)?(?:www\.)?oraculocultural\.com\.br\/comece(?:\?[^\s<>"')\]]*)?/gi;
+  const url = /(?:https?:\/\/)?(?:www\.)?oraculocultural\.com\.br\/comece(?:\?[^\s<>"')\]]*)?/gi;
+  return text.replace(em, "na plataforma").replace(url, COMECE_TOKEN);
+}
+
+function dropCreditosAndOffers(text: string): string {
+  // A URL já virou §COMECE§, sem ponto, então o corte por sentença não parte "com.br".
+  return text
+    .replace(/[^.!?\n]*\b30\s+cr[eé]ditos\b[^.!?\n]*[.!?]?/gi, "")
+    .replace(/[^.!?\n]*\b6\s+avalia[cç][oõ]es\s+gr[aá]tis\b[^.!?\n]*[.!?]?/gi, "");
+}
+
+function keepOneToken(text: string): string {
+  let seen = 0;
+  return text.replace(new RegExp(COMECE_TOKEN, "g"), () => {
+    seen += 1;
+    return seen === 1 ? COMECE_TOKEN : "";
+  });
+}
+
+/**
+ * Trava do /comece. No máximo um link por mensagem. Se a conversa já mandou o link,
+ * tira o link e a oferta, salvo pedido explícito. Antes do fechamento, tira os dois.
+ * "30 créditos" nunca sai. A URL é estacionada antes de cortar a frase, porque o
+ * ponto de "com.br" quebraria um corte por sentença.
+ */
+function stripSignupPush(text: string): string {
+  return text
+    .split(/\n+|(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s && !/\b(cria|crie|criar|cadastr\w*)\b[^.!?\n]{0,50}\bconta\b/i.test(s))
+    .join("\n")
+    .trim();
+}
+
+export function enforceComeceWindow(text: string, history: ChatMessage[] = []): string {
+  const attach = shouldAttachComece(history);
+  const offerSaid = offerAlreadySent(history);
+  let out = dropCreditosAndOffers(parkComece(text || ""));
+  if (leadHasAccount(history) && !attach) {
+    out = stripSignupPush(out).replace(new RegExp(COMECE_TOKEN, "g"), "");
+    return tidyOutbound(out) || ALREADY_ACCOUNT_TEXT;
+  }
+  if (!attach) {
+    out = out.replace(/\bem\s+§COMECE§/gi, "na plataforma").replace(new RegExp(COMECE_TOKEN, "g"), "");
+    return tidyOutbound(out);
+  }
+  if (leadHasAccount(history)) out = stripSignupPush(out);
+  out = keepOneToken(out);
+  const bareOnly = offerSaid || leadHasAccount(history);
+  if (!out.includes(COMECE_TOKEN)) {
+    const line = bareOnly ? COMECE_TOKEN : `São 6 avaliações grátis, sem cartão: ${COMECE_TOKEN}`;
+    out = out ? `${out}\n\n${line}` : line;
+  } else if (!bareOnly && !/6\s+avalia[cç][oõ]es\s+gr[aá]tis/i.test(out)) {
+    out = out.replace(COMECE_TOKEN, `São 6 avaliações grátis, sem cartão: ${COMECE_TOKEN}`);
+  }
+  return tidyOutbound(out.replace(new RegExp(COMECE_TOKEN, "g"), COMECE_PATH));
 }
 
 /** Used by generateReply to decide the deterministic next-step path. */

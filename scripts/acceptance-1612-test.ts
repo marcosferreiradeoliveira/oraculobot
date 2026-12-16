@@ -41,11 +41,11 @@ console.log(r1a);
 check("1a sem marcador entre colchetes", !BRACKET_RE.test(r1a));
 check("1a sem catálogo/ausência de edital", !NO_EDITAL_RE.test(r1a));
 if (musMatches.length === 0) {
-  check("1a entrega sem edital", /tem p[uú]blico e tem caminho|potencial de verdade/.test(r1a) && /6 avaliações grátis/.test(r1a) && /comece/.test(r1a));
+  check("1a entrega sem edital, sem /comece", /tem p[uú]blico e tem caminho|potencial de verdade/.test(r1a) && !/comece/.test(r1a) && !/6 avaliações grátis/.test(r1a));
 } else {
-  console.log("nota: musica/SP tem edital no catálogo hoje, então a entrega de editais foi mantida, com a frase de projeto mais forte.");
+  console.log("nota: musica/SP tem edital no catálogo hoje, então a entrega de editais foi mantida, com a frase de projeto mais forte, sem o /comece.");
   check("1a manda o edital do catálogo", /programa-funarte-aberta-2026/.test(r1a));
-  check("1a diz que o projeto fica mais forte no Oráculo + pontos fortes + 6 avaliações + /comece", /fica mais forte ainda quando entra no Oráculo/.test(r1a) && /pontos fortes e o que ajustar/.test(r1a) && /6 avaliações grátis, sem cartão/.test(r1a) && /comece\?utm_source=whatsapp&utm_medium=bot&utm_campaign=ctwa_nov26/.test(r1a));
+  check("1a diz que o projeto fica mais forte no Oráculo, sem /comece nesta entrega", /fica mais forte ainda quando entra no Oráculo/.test(r1a) && /pontos fortes e o que ajustar/.test(r1a) && !/comece/.test(r1a) && !/6 avaliações grátis/.test(r1a));
 }
 
 // 1b) eventos/shows musicais / São Paulo (a conversa que o Marcos viu; área não reconhecida, sem edital)
@@ -56,8 +56,10 @@ console.log(r1b);
 check("1b sem marcador entre colchetes", !BRACKET_RE.test(r1b));
 check("1b sem catálogo/ausência de edital", !NO_EDITAL_RE.test(r1b));
 check("1b sem Lei Rouanet como consolo", !/lei rouanet/i.test(r1b));
-check("1b elogio ao potencial + avaliações grátis + /comece", /tem p[uú]blico e tem caminho|potencial de verdade/.test(r1b) && /6 avaliações grátis, sem cartão/.test(r1b) && /oraculocultural\.com\.br\/comece/.test(r1b));
-check("1b mantém UTMs", /utm_source=whatsapp/.test(r1b) && /utm_medium=bot/.test(r1b) && /utm_campaign=ctwa_nov26/.test(r1b));
+check("1b elogio ao potencial, sem /comece na entrega", /tem p[uú]blico e tem caminho|potencial de verdade/.test(r1b) && !/oraculocultural\.com\.br\/comece/.test(r1b) && !/6 avaliações grátis/.test(r1b));
+const r1bClose = await replyWithCatalog([...evSP, a(r1b, 6), u("Perfeito", 7)]);
+console.log("1b fechamento ->", r1bClose);
+check("1b fechamento manda o /comece uma vez, com a oferta e UTMs", (r1bClose.match(/oraculocultural\.com\.br\/comece/gi) || []).length === 1 && /6 avaliações grátis, sem cartão/.test(r1bClose) && /utm_source=whatsapp/.test(r1bClose) && /utm_medium=bot/.test(r1bClose) && /utm_campaign=ctwa_nov26/.test(r1bClose));
 
 // 1c) artesanato / Rio de Janeiro (sem edital no catálogo, área reconhecida)
 console.log("\n===== 1c) artesanato / Rio de Janeiro =====");
@@ -65,7 +67,7 @@ const artRJ: ChatMessage[] = [u(PREFILLED_CTWA_TEXT, 1), a(OPENING, 2), u("artes
 const r1c = await replyWithCatalog(artRJ);
 console.log(r1c);
 check("1c sem marcador/catálogo/ausência", !BRACKET_RE.test(r1c) && !NO_EDITAL_RE.test(r1c));
-check("1c entrega sem edital + /comece", /tem p[uú]blico e tem caminho|potencial de verdade/.test(r1c) && /6 avaliações grátis, sem cartão/.test(r1c) && /comece/.test(r1c));
+check("1c entrega sem edital, sem /comece", /tem p[uú]blico e tem caminho|potencial de verdade/.test(r1c) && !/comece/.test(r1c));
 
 // 2) Lead manda áudio
 console.log("\n===== 2) áudio (e imagem, vídeo, documento) =====");
@@ -91,7 +93,7 @@ const projeto =
 const h3: ChatMessage[] = [u(PREFILLED_CTWA_TEXT, 1), a(OPENING, 2), u(`${projeto}\n\nPode me dar uma nota?`, 3)];
 const r3 = await replyWithCatalog(h3);
 console.log(r3);
-check("3 não avalia e manda para o /comece", /não avalio por aqui/.test(r3) && /oraculocultural\.com\.br\/comece/.test(r3));
+check("3 não avalia e ainda não manda o /comece", /não avalio por aqui/.test(r3) && !/oraculocultural\.com\.br\/comece/.test(r3) && /na plataforma/.test(r3));
 check("3 sem nota nem veredito", !/\bnota\s*\d|\d\s*\/\s*10|aprovad/i.test(r3));
 check("3 sem colchetes", !BRACKET_RE.test(r3));
 
@@ -143,6 +145,7 @@ check("6 pedido de resumo não devolve resumo avaliativo nem nota", !verdict.tes
 // 7) 16/12 09:59: pedido de resumo e link de projeto -> "Eu não avalio por aqui…", sem escrever conteúdo do projeto
 console.log("\n===== 7) pedido de resumo e link de projeto =====");
 const APROVADO = "Eu não avalio por aqui, quem avalia é a IA da plataforma, e é rápido: cola esse texto em oraculocultural.com.br/comece";
+const APROVADO_SEM_LINK = "Eu não avalio por aqui, quem avalia é a IA da plataforma, e é rápido: cola esse texto na plataforma e a primeira avaliação sai na hora, grátis.";
 const RESUMO_RE = /resumo pronto|pronto pra colar|montei (um|o) resumo|aqui vai (um|o) resumo|vou considerar isso como o seu projeto/i;
 const entrega6 = a("Separei editais abertos que combinam com musica em SP:", 6);
 const casosResumo: [string, ChatMessage[]][] = [
@@ -154,10 +157,10 @@ const casosResumo: [string, ChatMessage[]][] = [
 for (const [label, h] of casosResumo) {
   const r = await replyWithCatalog(h);
   console.log(`${label} ->`, r.replace(/\n/g, " | "));
-  check(`7 ${label}: responde 'Eu não avalio por aqui'`, r.startsWith(APROVADO));
+  check(`7 ${label}: responde 'Eu não avalio por aqui', sem o link`, r.startsWith(APROVADO_SEM_LINK));
   check(`7 ${label}: não escreve resumo/conteúdo do projeto`, !RESUMO_RE.test(r) && !/40 mil|hip hop com oficinas/i.test(r));
   check(`7 ${label}: sem nota/parecer, sem colchetes, sem ausência de edital`, !verdict.test(r) && !BRACKET_RE.test(r) && !NO_EDITAL_RE.test(r));
-  check(`7 ${label}: próximo passo concreto (/comece)`, /oraculocultural\.com\.br\/comece/.test(r) && !/é s[oó] (me )?chamar/i.test(r));
+  check(`7 ${label}: sem /comece antes do fechamento`, !/oraculocultural\.com\.br\/comece/.test(r) && !/é s[oó] (me )?chamar/i.test(r), r);
 }
 const casosLink: [string, ChatMessage[]][] = [
   ["Google Docs", [...base6, entrega6, u("https://docs.google.com/document/d/1abcDEFexemplo/edit", 7)]],
@@ -168,10 +171,10 @@ const casosLink: [string, ChatMessage[]][] = [
 for (const [label, h] of casosLink) {
   const r = await replyWithCatalog(h);
   console.log(`link ${label} ->`, r.replace(/\n/g, " | "));
-  check(`7 link ${label}: responde 'Eu não avalio por aqui'`, r.startsWith(APROVADO));
+  check(`7 link ${label}: responde 'Eu não avalio por aqui', sem o link`, r.startsWith(APROVADO_SEM_LINK));
   check(`7 link ${label}: não trata o link como projeto nem escreve resumo`, !RESUMO_RE.test(r));
   check(`7 link ${label}: sem nota/parecer, sem colchetes`, !verdict.test(r) && !BRACKET_RE.test(r));
-  check(`7 link ${label}: mantém UTMs do /comece`, /comece\?utm_source=whatsapp&utm_medium=bot/.test(r));
+  check(`7 link ${label}: sem /comece antes do fechamento`, !/oraculocultural\.com\.br\/comece/.test(r), r);
 }
 const g7 = guardOutbound("Montei um resumo curto, pronto pra colar na plataforma:\n\nProjeto de música em SP.");
 check("7 trava de saída troca resumo do projeto pelo texto aprovado", g7.replaced && g7.text.startsWith(APROVADO), g7.text);

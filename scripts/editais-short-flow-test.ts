@@ -39,11 +39,12 @@ const nextInbound: ChatMessage[] = [...midFlow, { role: "user", content: "pode s
 const reply = await generateReply(nextInbound, undefined, "outro");
 check("does not hand off", reply.handoff === false);
 check("does not ask phase or value again", !/j[aá] est[aá] escrito|ainda [eé] uma ideia|precisa captar|faixa de valor/i.test(reply.text));
-check("includes Oráculo edital link", /oraculocultural\.com\.br\/edital\//i.test(reply.text));
-check("includes /comece CTA", /oraculocultural\.com\.br\/comece/i.test(reply.text));
+const editalLinks = reply.text.match(/oraculocultural\.com\.br\/(?:edital\/|[a-z0-9]+(?:-[a-z0-9]+)+)/gi) || [];
+check("includes Oráculo edital link", editalLinks.length > 0, reply.text);
+check("delivery does not include /comece", !/oraculocultural\.com\.br\/comece/i.test(reply.text));
 check("uses existing UTMs", /utm_source=whatsapp/.test(reply.text) && /utm_medium=bot/.test(reply.text));
 check("links are Oráculo only", !/(https?:\/\/)(?!oraculocultural\.com\.br)[^\s]+/i.test(reply.text));
-check("at most three edital links", ((reply.text.match(/oraculocultural\.com\.br\/edital\//g) || []).length) <= 3);
+check("at most three edital links", editalLinks.length <= 3, String(editalLinks.length));
 
 const onlyArea: ChatMessage[] = [
   { role: "user", content: "Quero ver editais", ts: t() },
@@ -64,6 +65,7 @@ const firstIds = new Set((reply.text.match(/oraculocultural\.com\.br\/edital\/[A
 const afterIds = new Set((after.text.match(/oraculocultural\.com\.br\/edital\/[A-Za-z0-9]+/g) || []));
 const repeatedList = firstIds.size > 0 && afterIds.size === firstIds.size && [...firstIds].every((id) => afterIds.has(id)) && after.text.includes("Separei editais abertos");
 check("does not automatically re-send the same delivery list", !repeatedList);
+check("thanks after delivery is the one /comece", (after.text.match(/oraculocultural\.com\.br\/comece/gi) || []).length === 1 && /6 avaliações grátis, sem cartão/.test(after.text), after.text);
 
 console.log("all short-flow tests passed");
 console.log("--- sample next-inbound reply ---");

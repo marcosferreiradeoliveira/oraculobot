@@ -78,7 +78,10 @@ export function ufDisplay(uf?: string): string | undefined {
   return UF_DISPLAY[uf.toUpperCase()] ?? uf;
 }
 
-/** Texto aprovado: entrega sem edital do catálogo. */
+/**
+ * Entrega sem edital do catálogo, sem o /comece.
+ * O link e a oferta saem uma vez, no fechamento, via enforceComeceWindow.
+ */
 export function formatNoEditalDelivery(opts: { areaLabel?: string; uf?: string } = {}): string {
   const area = areaDisplay(opts.areaLabel);
   const estado = ufDisplay(opts.uf);
@@ -86,20 +89,18 @@ export function formatNoEditalDelivery(opts: { areaLabel?: string; uf?: string }
   const subject = area && estado ? `${area} ${em}` : area ? `de ${area}` : estado ? em : "cultural";
   return (
     `Que projeto bonito, ${subject} tem público e tem caminho. ` +
-    "E ele fica mais forte ainda quando entra no Oráculo: a IA lê a proposta como uma banca leria e mostra os pontos fortes e o que ajustar antes de inscrever. " +
-    `Essa semana você tem 6 avaliações grátis, sem cartão, para testar: ${COMECE_BARE}`
+    "E ele fica mais forte ainda quando entra no Oráculo: a IA lê a proposta como uma banca leria e mostra os pontos fortes e o que ajustar antes de inscrever."
   );
 }
 
-/** 16/12 09:40: quando há edital do catálogo, ele continua sendo enviado, seguido desta frase. */
+/** Quando há edital do catálogo, a frase segue a lista. Sem /comece: o link sai no fechamento. */
 export const EDITAL_STRONGER_TEXT =
-  "E o seu projeto fica mais forte ainda quando entra no Oráculo: a IA lê a proposta como uma banca leria e mostra os pontos fortes e o que ajustar antes de inscrever. Essa semana você tem 6 avaliações grátis, sem cartão, para testar: " +
-  COMECE_BARE;
+  "E o seu projeto fica mais forte ainda quando entra no Oráculo: a IA lê a proposta como uma banca leria e mostra os pontos fortes e o que ajustar antes de inscrever.";
 
-/** Texto aprovado: variação quando a pessoa já contou algo do projeto. */
+/** Variação quando a pessoa já contou algo do projeto. Sem /comece. */
 export const NO_EDITAL_TOLD_TEXT =
   "Pelo que você contou, o projeto tem potencial de verdade. O que decide é como ele está escrito: orçamento, contrapartida, público. " +
-  `Cola o resumo no Oráculo e vê a nota dele antes de qualquer banca. São 6 avaliações grátis essa semana, sem cartão: ${COMECE_BARE}`;
+  "Cola o resumo no Oráculo e vê a nota dele antes de qualquer banca.";
 
 /** Texto aprovado: a pessoa colou o projeto ou pediu avaliação/nota no chat. */
 export const NO_CHAT_EVALUATION_TEXT =
@@ -108,7 +109,7 @@ export const NO_CHAT_EVALUATION_TEXT =
 /** Texto aprovado da Lei Rouanet, usado só quando a pessoa pergunta de edital aberto ou insiste, depois da entrega. */
 export const ROUANET_LATER_TEXT =
   "Tem sim um caminho aberto pra você: a Lei Rouanet, que recebe projetos o ano todo. Você inscreve o projeto e, depois de aprovado, pode captar com empresas que patrocinam usando o imposto de renda. " +
-  `No Oráculo a IA te ajuda a estruturar a proposta, e você ainda recebe um aviso quando abrir um edital do seu perfil. São 6 avaliações grátis, sem cartão: ${COMECE_BARE}`;
+  "No Oráculo a IA te ajuda a estruturar a proposta, e você ainda recebe um aviso quando abrir um edital do seu perfil.";
 
 const MEDIA_PREFIX = "Recebi, mas eu não consigo ver imagem nem ouvir áudio por aqui. Me conta em texto, rapidinho";
 
@@ -227,6 +228,94 @@ export type GuardResult = { text: string; stripped: boolean; replaced: boolean; 
  * Trava final antes do envio. Remove marcadores internos; se sobrar ausência de edital,
  * menção a catálogo ou parecer sobre o projeto, troca tudo pela entrega sem edital.
  */
+/** Frases da entrega sem edital e do reforço do Oráculo. Uma vez por conversa. */
+const PITCH_FAMILY_RE =
+  /tem p[uú]blico e tem caminho|tem potencial de verdade|fica mais forte ainda quando entra no or[aá]culo|cola o resumo no or[aá]culo e v[eê] a nota/i;
+const ROUANET_PITCH_RE = /lei rouanet/i;
+/** O parágrafo inteiro da Lei Rouanet, mesmo a frase que não repete o nome. */
+const ROUANET_FAMILY_RE =
+  /lei rouanet|caminho aberto pra voc[eê]|inscreve o projeto e, depois de aprovado|patrocinam usando o imposto de renda|aviso quando abrir um edital do seu perfil/i;
+
+function splitChunks(text: string): string[] {
+  return (text || "")
+    .split(/\n+|(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+const OUTSIDE_CULTURE_RE = /\b(reciclagem|lixo|res[ií]duos?|sucata)\b/i;
+const SMALL_ONG_RE = /\b(menos de um ano|ong pequena|rec[eé]m[- ]criada|ainda n[aã]o tem um ano)\b/i;
+const ASKS_ROUANET_RE = /\b(lei rouanet|pronac|incentivo fiscal|capta[cç][aã]o incentivada)\b/i;
+
+function userBlob(history: ChatMessage[]): string {
+  return history
+    .filter((m) => m.role === "user")
+    .map((m) => m.content || "")
+    .join("\n");
+}
+
+/** Reciclagem, ONG pequena ou tema fora da cultura. Rouanet não é a resposta padrão. */
+export function outsideCultureOrSmallOng(history: ChatMessage[]): boolean {
+  const blob = userBlob(history);
+  if (OUTSIDE_CULTURE_RE.test(blob)) return true;
+  return /\bong\b/i.test(blob) && SMALL_ONG_RE.test(blob);
+}
+
+/**
+ * Rouanet só quando a pessoa pede captação incentivada, ou quando o catálogo já
+ * foi esgotado e ela pergunta de edital aberto. Reciclagem e ONG pequena ficam de fora.
+ */
+export function rouanetAllowed(history: ChatMessage[]): boolean {
+  const last = [...history].reverse().find((m) => m.role === "user")?.content || "";
+  if (ASKS_ROUANET_RE.test(last)) return true;
+  if (outsideCultureOrSmallOng(history)) return false;
+  return alreadySentNoEditalDelivery(history) && asksAboutOpenEditais(last);
+}
+
+/**
+ * Tira o pitch da Lei Rouanet quando ele não cabe. Se a mensagem era só isso,
+ * a primeira vez vira a entrega que valoriza o projeto, sem o link.
+ */
+export function suppressDisallowedRouanet(text: string, history: ChatMessage[]): string {
+  const original = (text || "").trim();
+  if (!original || rouanetAllowed(history) || !ROUANET_FAMILY_RE.test(original)) return original;
+  const kept = splitChunks(original)
+    .filter((chunk) => !ROUANET_FAMILY_RE.test(chunk))
+    .filter((chunk) => !/\b30\s+cr[eé]ditos\b/i.test(chunk))
+    .filter((chunk) => !/\b6\s+avalia[cç][oõ]es\s+gr[aá]tis\b/i.test(chunk))
+    .filter((chunk) => !/oraculocultural\.com\.br\/comece/i.test(chunk))
+    .join("\n")
+    .trim();
+  if (kept) return kept;
+  const prior = history
+    .filter((m) => m.role === "assistant")
+    .map((m) => m.content || "")
+    .join("\n");
+  if (PITCH_FAMILY_RE.test(prior)) return "";
+  const q = extractQualification(history);
+  return formatNoEditalDelivery({ areaLabel: q.area, uf: q.uf });
+}
+
+/**
+ * Se a explicação já saiu (Lei Rouanet ou a entrega sem edital), tira ela da mensagem nova.
+ * O que a pessoa acabou de dizer fica; o parágrafo repetido não.
+ */
+export function stripRepeatedExplanations(text: string, history: ChatMessage[]): string {
+  const prior = history
+    .filter((m) => m.role === "assistant")
+    .map((m) => m.content || "")
+    .join("\n");
+  const dropPitch = PITCH_FAMILY_RE.test(prior);
+  const dropRouanet = ROUANET_PITCH_RE.test(prior);
+  if (!dropPitch && !dropRouanet) return (text || "").trim();
+  const kept = splitChunks(text).filter((chunk) => {
+    if (dropPitch && PITCH_FAMILY_RE.test(chunk)) return false;
+    if (dropRouanet && ROUANET_PITCH_RE.test(chunk)) return false;
+    return true;
+  });
+  return kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
 export function guardOutbound(text: string, history: ChatMessage[] = []): GuardResult {
   const original = (text || "").trim();
   const strippedText = stripInternalMarkers(original);
@@ -237,6 +326,10 @@ export function guardOutbound(text: string, history: ChatMessage[] = []): GuardR
   if (givesProjectVerdict(strippedText) || givesProjectVerdict(original)) reasons.push("project-verdict");
   if (offersProjectSummary(strippedText) || offersProjectSummary(original)) reasons.push("project-summary");
   if (!reasons.length) return { text: strippedText, stripped, replaced: false, reasons };
+  // Mensagem vazia não vira a entrega sem edital. Quem decide o /comece é a janela de fechamento.
+  if (reasons.length === 1 && reasons[0] === "empty-after-strip") {
+    return { text: "", stripped, replaced: false, reasons };
+  }
   const q = extractQualification(history);
   const fallback = toldAboutProject(history)
     ? NO_EDITAL_TOLD_TEXT
@@ -244,6 +337,15 @@ export function guardOutbound(text: string, history: ChatMessage[] = []): GuardR
   // Resumo do projeto no chat: troca pelo texto aprovado de "não avalio por aqui".
   if (reasons.includes("project-summary") && !reasons.includes("no-edital-or-catalog") && !reasons.includes("project-verdict")) {
     return { text: NO_CHAT_EVALUATION_TEXT, stripped, replaced: true, reasons };
+  }
+  // A entrega já foi dita: não troca a mensagem inteira pelo mesmo texto.
+  if (PITCH_FAMILY_RE.test(history.filter((m) => m.role === "assistant").map((m) => m.content || "").join("\n"))) {
+    const withoutPitch = stripRepeatedExplanations(strippedText, history);
+    const cleaned = splitChunks(withoutPitch)
+      .filter((chunk) => !claimsNoEditalOrCatalog(chunk))
+      .join("\n")
+      .trim();
+    return { text: cleaned, stripped: true, replaced: cleaned !== strippedText, reasons };
   }
   return { text: fallback, stripped, replaced: true, reasons };
 }
