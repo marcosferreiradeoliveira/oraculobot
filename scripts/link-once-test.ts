@@ -1,7 +1,8 @@
 // Aceitação 16/12: /comece uma vez, no fechamento. Sem Gemini. Sem WhatsApp.
 process.env.WHATSAPP_DRY_RUN = "1";
 
-import { shapeOutbound } from "../lib/bot.js";
+import { ANUNCIO_OPENING, generateReply, shapeOutbound } from "../lib/bot.js";
+import { PREFILLED_CTWA_AVALIAR_TEXT } from "../lib/referral.js";
 import type { ChatMessage } from "../lib/store.js";
 
 let failed = 0;
@@ -122,6 +123,19 @@ const accountFirst = shapeOutbound(
 );
 console.log("\n-- conta antes do link\n" + accountFirst);
 check("conta antes do link: sem /comece, pergunta onde travou", links(accountFirst) === 0 && /onde travou/i.test(accountFirst), accountFirst);
+
+const arrival = await generateReply([u(PREFILLED_CTWA_AVALIAR_TEXT, 1)], undefined, "anuncio_whatsapp");
+console.log("\n-- chegada avaliar\n" + arrival.text);
+check("chegada abre a conversa, sem 'não avalio' e sem link", arrival.text === ANUNCIO_OPENING && !/não avalio por aqui/i.test(arrival.text) && links(arrival.text) === 0, arrival.text);
+check("abertura fala de final de ano e pede a área", /final de ano/i.test(arrival.text) && /avaliação é grátis/i.test(arrival.text) && /música, audiovisual, teatro/.test(arrival.text), arrival.text);
+
+const later = await generateReply(
+  [u(PREFILLED_CTWA_AVALIAR_TEXT, 1), a(ANUNCIO_OPENING, 2), u("Pode avaliar o texto do meu projeto aqui?", 3)],
+  undefined,
+  "anuncio_whatsapp",
+);
+console.log("\n-- depois da abertura\n" + later.text);
+check("depois da abertura, pedido de nota não avalia no chat", /não avalio por aqui/i.test(later.text) && links(later.text) === 0, later.text);
 
 console.log(failed ? `\n${failed} failed` : "\nall link-once tests passed");
 if (failed) process.exit(1);

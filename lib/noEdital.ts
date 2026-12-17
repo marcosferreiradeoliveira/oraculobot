@@ -146,6 +146,8 @@ function userTexts(history: ChatMessage[]): string[] {
 export function asksOrPastesProjectForEvaluation(text: string): boolean {
   const t = (text || "").trim();
   if (!t || PLACEHOLDER_ANY_RE.test(t)) return false;
+  // "Oi! Quero avaliar meu projeto no Oráculo." é a chegada do anúncio, não um pedido de nota.
+  if (isPrefilledCtwaMessage(t)) return false;
   if (EVAL_ASK_RE.test(t)) return true;
   if (t.length >= 280) return true;
   if (t.length >= 160 && PROJECT_SECTION_RE.test(t)) return true;

@@ -3,6 +3,7 @@ import {
   detectOrigem,
   isPrefilledCtwaMessage,
   normalizeMessage,
+  PREFILLED_CTWA_AVALIAR_TEXT,
   PREFILLED_CTWA_TEXT,
   type AdReferral,
 } from "../lib/referral.js";
@@ -28,11 +29,14 @@ check("case", isPrefilledCtwaMessage("OI! QUERO AJUDA PARA ENCONTRAR EDITAIS PAR
 check("no period", isPrefilledCtwaMessage("Oi! Quero ajuda para encontrar editais para o meu projeto cultural"), true);
 check("extra spaces / punct", isPrefilledCtwaMessage("  Oi,  quero ajuda para encontrar editais para o meu projeto cultural!!!  "), true);
 check("accents stripped", isPrefilledCtwaMessage("Oi! Quero ajuda para encontrar editáis para o meu projeto cultural."), true);
+check("chegada avaliar", isPrefilledCtwaMessage(PREFILLED_CTWA_AVALIAR_TEXT), true);
+check("chegada avaliar sem acento", isPrefilledCtwaMessage("Oi! Quero avaliar meu projeto no Oraculo"), true);
 check("different wording", isPrefilledCtwaMessage("Oi! Vi o anúncio de vocês"), false);
 check("empty", isPrefilledCtwaMessage(""), false);
 
 check("referral wins even with other text", detectOrigem({ referral, firstInboundText: "Oi, tudo bem?" }), "anuncio_whatsapp");
 check("prefilled without referral", detectOrigem({ firstInboundText: PREFILLED_CTWA_TEXT }), "anuncio_whatsapp");
+check("chegada avaliar é anúncio", detectOrigem({ firstInboundText: PREFILLED_CTWA_AVALIAR_TEXT }), "anuncio_whatsapp");
 check("prefilled messy without referral", detectOrigem({ firstInboundText: "oi! quero ajuda para encontrar editais para o meu projeto cultural" }), "anuncio_whatsapp");
 check("other greeting", detectOrigem({ firstInboundText: "Oi! Vi o anúncio de vocês" }), "outro");
 check("no text no referral", detectOrigem({}), "outro");

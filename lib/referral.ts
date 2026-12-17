@@ -61,9 +61,14 @@ export function hasAnuncio(v: unknown): boolean {
   );
 }
 
-/** Pre-filled Click-to-WhatsApp message approved for the Nov26 CTWA campaign. */
+/** Pre-filled Click-to-WhatsApp messages. The second is the arrival button that asks to evaluate. */
 export const PREFILLED_CTWA_TEXT =
   "Oi! Quero ajuda para encontrar editais para o meu projeto cultural.";
+
+export const PREFILLED_CTWA_AVALIAR_TEXT =
+  "Oi! Quero avaliar meu projeto no Oráculo.";
+
+const PREFILLED_CTWA_TEXTS = [PREFILLED_CTWA_TEXT, PREFILLED_CTWA_AVALIAR_TEXT];
 
 export type ConversaOrigem = "anuncio_whatsapp" | "outro";
 
@@ -80,7 +85,8 @@ export function normalizeMessage(text: string): string {
 
 export function isPrefilledCtwaMessage(text: string | null | undefined): boolean {
   if (!text) return false;
-  return normalizeMessage(text) === normalizeMessage(PREFILLED_CTWA_TEXT);
+  const normalized = normalizeMessage(text);
+  return PREFILLED_CTWA_TEXTS.some((phrase) => normalizeMessage(phrase) === normalized);
 }
 
 /**

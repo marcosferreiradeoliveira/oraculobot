@@ -45,7 +45,7 @@ import { HANDOFF_LEAD_MESSAGE, isHotLeadHandoff } from "./handoff.js";
 import { isEditaisCta } from "./optout.js";
 import { HANDOFF_MESSAGE, SYSTEM_PROMPT } from "./prompt.js";
 export { HANDOFF_MESSAGE };
-import type { ConversaOrigem } from "./referral.js";
+import { isPrefilledCtwaMessage, type ConversaOrigem } from "./referral.js";
 import type { ChatMessage } from "./store.js";
 import { applyOraculoUtms } from "./utm.js";
 
@@ -84,6 +84,16 @@ export const SIGNUP_HELP_QUESTION = "Quer que eu te mostre como cadastrar o proj
 /** First reply when the person taps or writes "Quero ver editais" and has not given an area yet. */
 export const EDITAIS_CTA_OPENING =
   "Beleza! Posso te ajudar a deixar o seu projeto mais forte para os editais. Me diz a sua área: música, audiovisual, teatro, dança, artes visuais, patrimônio ou outra?";
+
+/** Primeira resposta do anúncio. Sem link. A frase "não avalio" só entra depois. */
+export const ANUNCIO_OPENING =
+  "Oi! Aqui é a Fernanda, assistente virtual do Oráculo Cultural. Esse final de ano é a hora de ajustar o seu projeto para os editais que estão vindo, e a avaliação é grátis. Me diz a sua área: música, audiovisual, teatro, dança, artes visuais, patrimônio ou outra?";
+
+function isArrivalTurn(history: ChatMessage[]): boolean {
+  if (history.some((m) => m.role === "assistant")) return false;
+  const last = [...history].reverse().find((m) => m.role === "user");
+  return isPrefilledCtwaMessage(last?.content);
+}
 
 export const EDITAIS_UF_QUESTION = "E em qual estado o projeto acontece? É para eu filtrar os editais daí.";
 
@@ -157,6 +167,10 @@ export async function generateReply(
   // Imagem, áudio, vídeo ou documento: só diz que não vê imagem nem ouve áudio e pede texto.
   if (isMediaInbound(last)) {
     return finishReply(formatMediaOnlyTextReply(history), origem, undefined, history);
+  }
+  // Chegada do anúncio, inclusive "Oi! Quero avaliar meu projeto no Oráculo."
+  if (isArrivalTurn(history)) {
+    return finishReply(ANUNCIO_OPENING, "anuncio_whatsapp", undefined, history);
   }
   // Projeto colado ou pedido de avaliação/nota no chat: a Fernanda não avalia por aqui.
   if (asksOrPastesProjectForEvaluation(last) && !isPasteStruggle(last)) {
