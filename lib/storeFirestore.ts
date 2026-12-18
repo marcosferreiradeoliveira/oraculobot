@@ -106,7 +106,10 @@ function asContact(raw: unknown): Contact | null {
     optOut: o.optOut === true ? true : undefined,
     reativacaoSentAt: typeof o.reativacaoSentAt === "number" ? o.reativacaoSentAt : undefined,
     handoffAt: typeof o.handoffAt === "number" ? o.handoffAt : undefined,
+    handoffNotifiedAt: typeof o.handoffNotifiedAt === "number" ? o.handoffNotifiedAt : undefined,
     demoOfferedAt: typeof o.demoOfferedAt === "number" ? o.demoOfferedAt : undefined,
+    jaTemConta: o.jaTemConta === true ? true : undefined,
+    crmLeadId: typeof o.crmLeadId === "string" && o.crmLeadId ? o.crmLeadId : undefined,
   };
 }
 

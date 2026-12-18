@@ -67,3 +67,37 @@ export function formatHandoffNotification(opts: {
   ].join("\n");
   return { subject, body };
 }
+
+/** One team WhatsApp notice per lead inside this window. */
+export const TEAM_NOTICE_GAP_MS = 6 * 60 * 60 * 1000;
+
+export function teamNoticeDue(lastAt: number | undefined, now: number): boolean {
+  if (lastAt == null || !Number.isFinite(lastAt)) return true;
+  return now - lastAt >= TEAM_NOTICE_GAP_MS;
+}
+
+function clip(text: string, max: number): string {
+  const t = text.replace(/\s+/g, " ").trim();
+  if (t.length <= max) return t;
+  return `${t.slice(0, max - 1)}…`;
+}
+
+/** Short internal ping. The link opens the lead's chat, never the team's. */
+export function formatTeamWhatsAppNotice(opts: {
+  nome?: string | null;
+  telefone?: string | null;
+  motivo?: string | null;
+  ultimaMensagem?: string | null;
+  leadId?: string | null;
+}): string {
+  const phone = (opts.telefone || "").replace(/\D/g, "");
+  const lines = [`Handoff Oráculo: ${(opts.nome || "").trim() || "sem nome"} (${phone || "sem telefone"})`];
+  const motivo = clip(opts.motivo || "", 200);
+  const last = clip(opts.ultimaMensagem || "", 200);
+  if (motivo && motivo !== last) lines.push(`Motivo: ${motivo}`);
+  if (last) lines.push(`Última mensagem: ${last}`);
+  if (phone) lines.push(`https://wa.me/${phone}`);
+  const leadId = (opts.leadId || "").trim();
+  if (/^[A-Za-z0-9_-]{8,128}$/.test(leadId) && !/^\d{8,}$/.test(leadId)) lines.push(`lead_id: ${leadId}`);
+  return lines.join("\n");
+}

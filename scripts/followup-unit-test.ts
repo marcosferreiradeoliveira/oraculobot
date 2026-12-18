@@ -184,7 +184,7 @@ check("48h comece not due at fu24 time", !dueFollowups(withComece, t0 + H23_MS).
 const at48 = dueFollowups(withComece, t0 + 1000 + H48_MS);
 check(
   "48h comece follow-up becomes due after Meta 24h window (fu24 no longer eligible)",
-  at48.length === 1 && at48[0].kind === "fu48" && at48[0].text === FOLLOWUP_48_TEXT,
+  at48.length === 1 && at48[0].kind === "fu48" && at48[0].text === FOLLOWUP_48_TEXT && !/comece|6 avaliações|cadastrar/.test(at48[0].text),
 );
 
 const overlapInbound = t0 + 25 * 60 * 60 * 1000;
@@ -275,6 +275,38 @@ check(
 );
 check("audio inbound is a placeholder", inboundTextFromWhatsApp({ type: "audio" }) === "[audio]");
 check("sticker inbound is a figurinha placeholder", inboundTextFromWhatsApp({ type: "sticker" }) === "[figurinha]");
+
+const developed: Contact = contact({
+  messages: [
+    { role: "user", content: "música", ts: t0 },
+    { role: "assistant", content: "E em qual estado o projeto acontece?", ts: t0 + 500 },
+    { role: "user", content: "Recife", ts: t0 + 1000 },
+    { role: "assistant", content: "Que projeto bonito, música em Pernambuco tem público e tem caminho.", ts: t0 + 1500 },
+  ],
+});
+const devDue = dueFollowups(developed, t0 + 1000 + H23_MS);
+check(
+  "fu24 de conversa desenvolvida não leva link nem oferta",
+  devDue.length === 1 &&
+    devDue[0].kind === "fu24" &&
+    devDue[0].text === "Sigo no seu projeto de música em PE. Quando puder, a gente continua daqui." &&
+    !/comece|6 avaliações|cadastrar/.test(devDue[0].text),
+  devDue[0]?.text === "Sigo no seu projeto de música em PE. Quando puder, a gente continua daqui." ? "" : devDue[0]?.text,
+);
+
+const alreadyAccount: Contact = contact({
+  jaTemConta: true,
+  messages: [
+    { role: "user", content: "já criei a conta", ts: t0 },
+    { role: "assistant", content: "Você já está com a conta. Me conta onde travou.", ts: t0 + 1000 },
+  ],
+});
+const accountDue = dueFollowups(alreadyAccount, t0 + H23_MS);
+check(
+  "follow-up com ja_tem_conta não leva link nem oferta",
+  accountDue.length === 1 && !/comece|6 avaliações/.test(accountDue[0].text) && dueFollowups(alreadyAccount, t0 + 1000 + H48_MS).every((p) => !/comece/.test(p.text)),
+  accountDue.map((p) => p.text).join(" | "),
+);
 
 if (failed) {
   console.error(`\n${failed} failed`);

@@ -1,14 +1,14 @@
 import type { LeadProfile } from "./crm.js";
 import { isHandoffEnabled } from "./flags.js";
-import { formatHandoffNotification } from "./handoff.js";
-import { adNoticeLine } from "./referral.js";
+import { formatHandoffNotification, formatTeamWhatsAppNotice, teamNoticeDue } from "./handoff.js";
 import type { Handoff } from "./store.js";
 import { sendText } from "./whatsapp.js";
 
 const digits = (s: string) => s.replace(/\D/g, "");
 
+/** Team inbox. HANDOFF_NOTIFY_WHATSAPP wins; HANDOFF_NOTIFY_WA stays as the old name. */
 export function notifyNumber() {
-  return digits(process.env.HANDOFF_NOTIFY_WA || "");
+  return digits(process.env.HANDOFF_NOTIFY_WHATSAPP || process.env.HANDOFF_NOTIFY_WA || "");
 }
 
 /** Same person as the lead — don't ping the conversation being tested. */
@@ -30,35 +30,23 @@ export function safeLeadText(s?: string | null): string | null {
   return t;
 }
 
-export function formatHandoffMessage(h: Handoff, profile?: LeadProfile | null) {
-  const name = h.name || profile?.nome || "sem nome";
-  const when = new Date(h.timestamp).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" });
-  const demanda = safeLeadText(profile?.demanda);
-  const resumo = safeLeadText(profile?.resumo) || safeLeadText(h.summary);
-  const lines = [
-    "Novo contato pediu para falar com a equipe no WhatsApp do Oráculo Cultural.",
-    "",
-    `Nome: ${name}`,
-    `WhatsApp: ${h.wa_id}`,
-    `Quando: ${when} (horário de Brasília)`,
-  ];
-  if (safeLeadText(profile?.empresa)) lines.push(`Organização: ${profile!.empresa}`);
-  lines.push(`Linguagem: ${safeLeadText(profile?.segmento) || "ainda não informada"}`);
-  lines.push(`Demanda: ${demanda || "ainda não analisado"}`);
-  lines.push(`Nota: ${profile?.nota != null ? `${profile.nota}/10` : "—"}`);
-  lines.push(`Sentimento: ${safeLeadText(profile?.sentimento) || "—"}`);
-  if (resumo && resumo !== demanda) lines.push(`Resumo: ${resumo}`);
-  lines.push(`Última mensagem: ${h.trigger || "—"}`);
-  const adLine = adNoticeLine(h.referral || profile?.anuncio);
-  if (adLine) lines.push(adLine);
-  return lines.join("\n");
-}
-
 export type NotifyResult = {
   channel: "whatsapp" | "email" | "log";
   skippedSelf?: boolean;
+  skippedRecent?: boolean;
   error?: string;
   emailed?: boolean;
+  /** Set only when the team WhatsApp was actually sent. Persist this. */
+  notifiedAt?: number;
+};
+
+export type TeamNoticeContext = {
+  send?: (to: string, text: string) => Promise<unknown>;
+  sendEmail?: (subject: string, body: string) => Promise<boolean>;
+  now?: number;
+  lastNotifiedAt?: number;
+  leadId?: string;
+  motivo?: string;
 };
 
 async function sendHandoffEmail(subject: string, body: string): Promise<boolean> {
@@ -83,7 +71,12 @@ async function sendHandoffEmail(subject: string, body: string): Promise<boolean>
   return true;
 }
 
-export async function notifyHandoff(h: Handoff, profile?: LeadProfile | null): Promise<NotifyResult> {
+export async function notifyHandoff(
+  h: Handoff,
+  profile?: LeadProfile | null,
+  ctx: TeamNoticeContext = {},
+): Promise<NotifyResult> {
+  const now = ctx.now ?? Date.now();
   const payload = {
     wa_id: h.wa_id,
     name: h.name,
@@ -94,11 +87,13 @@ export async function notifyHandoff(h: Handoff, profile?: LeadProfile | null): P
     demanda: safeLeadText(profile?.demanda),
     nota: profile?.nota ?? null,
     sentimento: safeLeadText(profile?.sentimento),
+    leadId: ctx.leadId || profile?.id || null,
   };
   console.log("[handoff]", JSON.stringify(payload));
 
+  let emailed = false;
   if (isHandoffEnabled()) {
-    const reason = (h.summary || h.trigger || "handoff").slice(0, 200);
+    const reason = (safeLeadText(ctx.motivo) || safeLeadText(h.summary) || h.trigger || "handoff").slice(0, 200);
     const note = formatHandoffNotification({
       whenIso: h.timestamp,
       reason,
@@ -110,38 +105,40 @@ export async function notifyHandoff(h: Handoff, profile?: LeadProfile | null): P
       whatsapp: h.wa_id,
     });
     try {
-      const emailed = await sendHandoffEmail(note.subject, note.body);
-      if (emailed) {
-        // Also keep the existing WhatsApp path if a notify number is configured.
-        const to = notifyNumber();
-        if (to && !isSelfNotify(h.wa_id)) {
-          try {
-            await sendText(to, note.body);
-            return { channel: "whatsapp", emailed: true };
-          } catch (e) {
-            console.error("[handoff] WhatsApp notify failed", e);
-            return { channel: "email", emailed: true, error: "notify_failed" };
-          }
-        }
-        return { channel: "email", emailed: true };
-      }
+      emailed = await (ctx.sendEmail ?? sendHandoffEmail)(note.subject, note.body);
     } catch (e) {
       console.error("[handoff] email notify failed", e);
     }
   }
 
   const to = notifyNumber();
-  if (!to) return { channel: "log" };
+  if (!to) {
+    console.log("[handoff] WhatsApp notify skipped: HANDOFF_NOTIFY_WHATSAPP empty");
+    return { channel: emailed ? "email" : "log", emailed };
+  }
+  if (!teamNoticeDue(ctx.lastNotifiedAt, now)) {
+    console.log("[handoff] WhatsApp notify skipped: within 6h");
+    return { channel: emailed ? "email" : "log", emailed, skippedRecent: true };
+  }
   if (isSelfNotify(h.wa_id)) {
     console.log("[handoff] WhatsApp notify skipped: same number as the lead");
-    return { channel: "log", skippedSelf: true };
+    return { channel: emailed ? "email" : "log", emailed, skippedSelf: true };
   }
+
+  const motivo = safeLeadText(ctx.motivo) || safeLeadText(h.summary);
+  const text = formatTeamWhatsAppNotice({
+    nome: h.name || profile?.nome,
+    telefone: h.wa_id,
+    motivo,
+    ultimaMensagem: safeLeadText(h.trigger),
+    leadId: ctx.leadId || profile?.id,
+  });
   try {
-    await sendText(to, formatHandoffMessage(h, profile));
+    await (ctx.send ?? sendText)(to, text);
     console.log("[handoff] WhatsApp notify sent");
-    return { channel: "whatsapp" };
+    return { channel: "whatsapp", emailed, notifiedAt: now };
   } catch (e) {
     console.error("[handoff] WhatsApp notify failed", e);
-    return { channel: "log", error: "notify_failed" };
+    return { channel: emailed ? "email" : "log", emailed, error: "notify_failed" };
   }
 }

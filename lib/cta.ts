@@ -293,10 +293,10 @@ export function pathAlreadyExplained(history: ChatMessage[]): boolean {
  * (editais ou entrega sem edital), a pessoa não está só informando área/estado,
  * e o link ainda não saiu. Se já saiu, só volta quando ela pede de novo.
  */
-export function shouldAttachComece(history: ChatMessage[]): boolean {
+export function shouldAttachComece(history: ChatMessage[], jaTemConta = false): boolean {
   const last = lastUserText(history);
-  // Conta já criada: não empurra cadastro. O link só volta se ela disser que perdeu.
-  if (leadHasAccount(history)) return leadWantsLinkAgain(last);
+  // Conta já criada, inclusive a flag persistente: nenhum /comece depois disso.
+  if (jaTemConta || leadHasAccount(history)) return false;
   const sent = comeceSendCount(history) >= 1;
   if (sent) return leadWantsLinkAgain(last);
   if (!pathAlreadyExplained(history)) return false;
@@ -346,11 +346,15 @@ function stripSignupPush(text: string): string {
     .trim();
 }
 
-export function enforceComeceWindow(text: string, history: ChatMessage[] = []): string {
-  const attach = shouldAttachComece(history);
+export function enforceComeceWindow(
+  text: string,
+  history: ChatMessage[] = [],
+  ctx: { jaTemConta?: boolean } = {},
+): string {
+  const attach = shouldAttachComece(history, Boolean(ctx.jaTemConta));
   const offerSaid = offerAlreadySent(history);
   let out = dropCreditosAndOffers(parkComece(text || ""));
-  if (leadHasAccount(history) && !attach) {
+  if ((ctx.jaTemConta || leadHasAccount(history)) && !attach) {
     out = stripSignupPush(out).replace(new RegExp(COMECE_TOKEN, "g"), "");
     return tidyOutbound(out) || ALREADY_ACCOUNT_TEXT;
   }

@@ -1,6 +1,7 @@
 import { blacklistWhatsApp } from "./brevo.js";
 import { generateReply } from "./bot.js";
-import { syncCrmSafe, type LeadProfile } from "./crm.js";
+import { leadHasAccount } from "./cta.js";
+import { digits, findLeadRef, recordHandoffNotified, syncCrmSafe, type LeadProfile } from "./crm.js";
 import { isEditaisCta, isOptOutText, OPT_OUT_CONFIRMATION } from "./optout.js";
 import { notifyHandoff, safeLeadText } from "./notify.js";
 import { isDemoOfferEnabled, isHandoffEnabled } from "./flags.js";
@@ -78,7 +79,10 @@ async function afterReply(opts: {
   skipExtract?: boolean;
   etapa?: "perdido" | "qualificando";
   notaTexto?: string;
-}) {
+  jaTemConta?: boolean;
+  lastNotifiedAt?: number;
+  motivo?: string;
+}): Promise<{ profile: LeadProfile | null; teamNotifiedAt?: number }> {
   const profile: LeadProfile | null = await syncCrmSafe({
     wa_id: opts.wa_id,
     name: opts.name,
@@ -90,10 +94,12 @@ async function afterReply(opts: {
     skipExtract: opts.skipExtract,
     etapa: opts.etapa,
     notaTexto: opts.notaTexto,
+    jaTemConta: opts.jaTemConta,
   });
+  let teamNotifiedAt: number | undefined;
   if (opts.handoff) {
     try {
-      await notifyHandoff(
+      const notice = await notifyHandoff(
         {
           wa_id: opts.wa_id,
           name: opts.name,
@@ -103,12 +109,14 @@ async function afterReply(opts: {
           referral: opts.firstTouch || profile?.anuncio || opts.referral || undefined,
         },
         profile,
+        { lastNotifiedAt: opts.lastNotifiedAt, leadId: profile?.id, motivo: opts.motivo },
       );
+      teamNotifiedAt = notice.notifiedAt;
     } catch (e) {
       console.error("notifyHandoff failed", e);
     }
   }
-  return profile;
+  return { profile, teamNotifiedAt };
 }
 
 async function handleMessage(msg: WaMessage, name?: string) {
@@ -201,6 +209,16 @@ async function handleMessage(msg: WaMessage, name?: string) {
     return { id: msg.id, skipped: "human-mode" };
   }
 
+  if (leadHasAccount(contact.messages)) contact.jaTemConta = true;
+  if (!contact.crmLeadId) {
+    try {
+      const found = await findLeadRef(digits(contact.wa_id));
+      if (found?.id) contact.crmLeadId = found.id;
+    } catch (e) {
+      console.error("lead lookup failed", e);
+    }
+  }
+
   const firstInbound = contact.messages.find((m) => m.role === "user")?.content;
   const origem = detectOrigem({ referral: contact.referral, firstInboundText: firstInbound });
   const profile = extractCatalogProfile(contact.messages);
@@ -209,7 +227,10 @@ async function handleMessage(msg: WaMessage, name?: string) {
 
   let reply: { text: string; handoff: boolean; summary?: string; demoOffered?: boolean };
   try {
-    reply = await generateReply(contact.messages, contact.name, origem, catalogBlock, qualifyHint);
+    reply = await generateReply(contact.messages, contact.name, origem, catalogBlock, qualifyHint, {
+      jaTemConta: contact.jaTemConta,
+      leadId: contact.crmLeadId,
+    });
   } catch (e) {
     console.error("LLM failed, falling back to handoff", e);
     reply = { text: LLM_FALLBACK, handoff: true };
@@ -233,21 +254,39 @@ async function handleMessage(msg: WaMessage, name?: string) {
   }
 
   await sendText(msg.from, reply.text);
-  await runCrm(
-    afterReply({
-      wa_id: contact.wa_id,
-      name: contact.name,
-      history: contact.messages,
-      inbound: inboundText,
-      outbound: reply.text,
-      handoff: reply.handoff,
-      trigger: inboundText.slice(0, 300),
-      summary: reply.summary,
-      referral,
-      firstTouch: contact.referral,
-      etapa: editaisCta || (reply.handoff && isHandoffEnabled()) ? "qualificando" : undefined,
-      notaTexto: reply.handoff && isHandoffEnabled() ? handoffCrmNote(inboundText) : undefined,
-    }),
-  );
+  const { profile: crmProfile, teamNotifiedAt } = await afterReply({
+    wa_id: contact.wa_id,
+    name: contact.name,
+    history: contact.messages,
+    inbound: inboundText,
+    outbound: reply.text,
+    handoff: reply.handoff,
+    trigger: inboundText.slice(0, 300),
+    summary: reply.summary,
+    referral,
+    firstTouch: contact.referral,
+    etapa: editaisCta || (reply.handoff && isHandoffEnabled()) ? "qualificando" : undefined,
+    notaTexto: reply.handoff && isHandoffEnabled() ? handoffCrmNote(inboundText) : undefined,
+    jaTemConta: contact.jaTemConta,
+    lastNotifiedAt: contact.handoffNotifiedAt,
+    motivo: reply.summary,
+  });
+  let persistContact = false;
+  if (crmProfile?.id && contact.crmLeadId !== crmProfile.id) {
+    contact.crmLeadId = crmProfile.id;
+    persistContact = true;
+  }
+  if (teamNotifiedAt) {
+    contact.handoffNotifiedAt = teamNotifiedAt;
+    persistContact = true;
+    if (crmProfile?.id) {
+      try {
+        await recordHandoffNotified(crmProfile.id, teamNotifiedAt);
+      } catch (e) {
+        console.error("crm handoff notify stamp failed", e);
+      }
+    }
+  }
+  if (persistContact) await saveContact(contact);
   return { id: msg.id, reply: reply.text, handoff: reply.handoff, editaisCta };
 }

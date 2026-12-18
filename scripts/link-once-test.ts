@@ -1,7 +1,7 @@
 // Aceitação 16/12: /comece uma vez, no fechamento. Sem Gemini. Sem WhatsApp.
 process.env.WHATSAPP_DRY_RUN = "1";
 
-import { ANUNCIO_OPENING, generateReply, shapeOutbound } from "../lib/bot.js";
+import { ANUNCIO_OPENING, BOT_IDENTITY_TEXT, generateReply, shapeOutbound } from "../lib/bot.js";
 import { PREFILLED_CTWA_AVALIAR_TEXT } from "../lib/referral.js";
 import type { ChatMessage } from "../lib/store.js";
 
@@ -126,7 +126,7 @@ check("conta antes do link: sem /comece, pergunta onde travou", links(accountFir
 
 const arrival = await generateReply([u(PREFILLED_CTWA_AVALIAR_TEXT, 1)], undefined, "anuncio_whatsapp");
 console.log("\n-- chegada avaliar\n" + arrival.text);
-check("chegada abre a conversa, sem 'não avalio' e sem link", arrival.text === ANUNCIO_OPENING && !/não avalio por aqui/i.test(arrival.text) && links(arrival.text) === 0, arrival.text);
+check("chegada abre a conversa, sem 'não avalio' e sem link", arrival.text === ANUNCIO_OPENING && !/não avalio por aqui/i.test(arrival.text) && !/assistente virtual/i.test(arrival.text) && links(arrival.text) === 0, arrival.text);
 check("abertura fala de final de ano e pede a área", /final de ano/i.test(arrival.text) && /avaliação é grátis/i.test(arrival.text) && /música, audiovisual, teatro/.test(arrival.text), arrival.text);
 
 const later = await generateReply(
@@ -136,6 +136,29 @@ const later = await generateReply(
 );
 console.log("\n-- depois da abertura\n" + later.text);
 check("depois da abertura, pedido de nota não avalia no chat", /não avalio por aqui/i.test(later.text) && links(later.text) === 0, later.text);
+
+const who = await generateReply(
+  [u(PREFILLED_CTWA_AVALIAR_TEXT, 1), a(ANUNCIO_OPENING, 2), u("você é um robô?", 3)],
+  undefined,
+  "anuncio_whatsapp",
+);
+check("pergunta se é robô responde honesto e sem link", who.text === BOT_IDENTITY_TEXT && links(who.text) === 0, who.text);
+
+const image = await generateReply([u("[imagem]", 1)], undefined, "anuncio_whatsapp");
+check("imagem não vê e pede texto, sem link", /não consigo ver imagem nem ouvir áudio/.test(image.text) && links(image.text) === 0, image.text);
+
+const closeHist: ChatMessage[] = [u("música", 1), a("E em qual estado?", 2), u("Recife", 3), a(c1[0], 4), u("preciso", 5)];
+const withLead = shapeOutbound("Beleza, vamos em frente.", closeHist, "anuncio_whatsapp", { leadId: "bQvulZJke2E9PUECLTDL" });
+check("link final leva lead_id e não leva telefone", links(withLead) === 1 && /lead_id=bQvulZJke2E9PUECLTDL/.test(withLead) && !/5521/.test(withLead), withLead);
+const withPhone = shapeOutbound("Beleza, vamos em frente.", closeHist, "anuncio_whatsapp", { leadId: "5521985145348" });
+check("telefone não entra na URL", links(withPhone) === 1 && !/lead_id=/.test(withPhone), withPhone);
+const flagged = shapeOutbound(
+  "Cria a conta aqui: oraculocultural.com.br/comece. São 6 avaliações grátis, sem cartão: oraculocultural.com.br/comece",
+  closeHist,
+  "anuncio_whatsapp",
+  { jaTemConta: true, leadId: "bQvulZJke2E9PUECLTDL" },
+);
+check("flag ja_tem_conta bloqueia link e oferta", links(flagged) === 0 && !/6 avaliações grátis/.test(flagged), flagged);
 
 console.log(failed ? `\n${failed} failed` : "\nall link-once tests passed");
 if (failed) process.exit(1);

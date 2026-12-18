@@ -104,12 +104,12 @@ check(
 
 check("fu24 is CTA-driven with /comece", /oraculocultural\.com\.br\/comece/.test(FOLLOWUP_24_TEXT) && /6 avaliações grátis, sem cartão/.test(FOLLOWUP_24_TEXT));
 check("fu24 is not only a passive question", !/^Ficou alguma dúvida\?/.test(FOLLOWUP_24_TEXT));
-check("fu48 freeform is CTA-driven with /comece", /oraculocultural\.com\.br\/comece/.test(FOLLOWUP_48_TEXT) && /6 avaliações grátis/.test(FOLLOWUP_48_TEXT));
+check("fu48 after the link has no /comece and no offer", !/oraculocultural\.com\.br\/comece/.test(FOLLOWUP_48_TEXT) && !/6 avaliações grátis/.test(FOLLOWUP_48_TEXT) && !/cadastrar/.test(FOLLOWUP_48_TEXT));
 check("fu48 is not only 'Conseguiu criar a conta?'", !/^Conseguiu criar a conta\?/.test(FOLLOWUP_48_TEXT));
 const fu24utm = applyOraculoUtms(FOLLOWUP_24_TEXT, "anuncio_whatsapp");
 const fu48utm = applyOraculoUtms(FOLLOWUP_48_TEXT, "outro");
 check("fu24 keeps existing UTMs", /utm_source=whatsapp/.test(fu24utm) && /utm_medium=bot/.test(fu24utm) && /utm_campaign=ctwa_nov26/.test(fu24utm), fu24utm);
-check("fu48 freeform keeps organico UTMs", /utm_campaign=organico/.test(fu48utm), fu48utm);
+check("fu48 freeform has no link to tag", !/comece/.test(fu48utm) && fu48utm === FOLLOWUP_48_TEXT, fu48utm);
 
 // Quiet window unchanged: 19:30–09:30 BRT
 const justBeforeOpen = brtToUtcMs(2026, 11, 27, 9, 29);

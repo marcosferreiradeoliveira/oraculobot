@@ -1,6 +1,6 @@
 import { isFollowupSecret } from "../lib/auth.js";
 import { syncCrmSafe } from "../lib/crm.js";
-import { FU48_TEMPLATE_LANG, FU48_TEMPLATE_NAME, markFollowupSent, nextFollowup, type FollowupPlan } from "../lib/followups.js";
+import { FU48_TEMPLATE_LANG, FU48_TEMPLATE_NAME, comeceSentTs, hasSignupMention, markFollowupSent, nextFollowup, type FollowupPlan } from "../lib/followups.js";
 import { listAllContacts, saveContact, storeKind, type Contact } from "../lib/store.js";
 import { detectOrigem } from "../lib/referral.js";
 import { applyOraculoUtms } from "../lib/utm.js";
@@ -32,7 +32,7 @@ function followupOutboundText(c: Contact, plan: FollowupPlan): string {
   if (plan.channel !== "text") return plan.text;
   const firstInbound = c.messages.find((m) => m.role === "user")?.content;
   const origem = detectOrigem({ referral: c.referral, firstInboundText: firstInbound });
-  return applyOraculoUtms(plan.text, origem);
+  return applyOraculoUtms(plan.text, origem, c.crmLeadId);
 }
 
 export async function GET(request: Request) {
@@ -69,6 +69,10 @@ async function run(request: Request) {
   if (!dry) {
     for (const { contact, plan } of due) {
       try {
+        if (plan.channel === "template" && (comeceSentTs(contact) || hasSignupMention(contact))) {
+          console.info(JSON.stringify({ event: "followup", kind: plan.kind, channel: plan.channel, dry: false, result: "skipped-link-already-sent" }));
+          continue;
+        }
         if (plan.channel === "template" && templateApproved !== true) {
           console.info(JSON.stringify({ event: "followup", kind: plan.kind, channel: plan.channel, dry: false, result: "skipped-unapproved-template" }));
           continue;

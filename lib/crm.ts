@@ -3,6 +3,7 @@ import { extractCrmProfile } from "./extract.js";
 import { crmEmpresaId, getDb } from "./firebase.js";
 import { SCHEDULING_LINK } from "./prompt.js";
 import { hasAnuncio, origemFromReferral, type AdReferral } from "./referral.js";
+import { leadHasAccount } from "./cta.js";
 import type { ChatMessage } from "./store.js";
 
 export type LeadProfile = {
@@ -186,6 +187,8 @@ export async function upsertLeadAndLog(opts: {
   etapa?: "perdido" | "qualificando";
   /** Free-text CRM note (interacao tipo nota), not the numeric lead score. */
   notaTexto?: string;
+  /** Persistent "already has an account" flag. Only ever set true. */
+  jaTemConta?: boolean;
 }): Promise<LeadProfile | null> {
   const db = getDb();
   if (!db) return null;
@@ -196,6 +199,7 @@ export async function upsertLeadAndLog(opts: {
   const now = Timestamp.now();
   const nome = emptyToNull(opts.name, 120);
   const origem = resolveOrigem(opts.history, opts.referral);
+  const jaTemConta = Boolean(opts.jaTemConta) || leadHasAccount(opts.history);
 
   const leadId = await db.runTransaction(async (tx) => {
     let q: Query = db.collection("leads").where("telefone", "==", telefone);
@@ -229,6 +233,7 @@ export async function upsertLeadAndLog(opts: {
       if (opts.etapa === "perdido") data.etapa = "perdido";
       else if (opts.etapa === "qualificando") data.etapa = "qualificando";
       if (opts.referral) data.anuncio = anuncioDoc(opts.referral);
+      if (jaTemConta) data.ja_tem_conta = true;
       tx.set(ref, sanitizeEnums(data));
       return ref.id;
     }
@@ -243,6 +248,7 @@ export async function upsertLeadAndLog(opts: {
       if (!cur.etapa || cur.etapa === "novo") updates.etapa = "qualificando";
       else if (canAdvanceEtapa(cur.etapa, "qualificando")) updates.etapa = "qualificando";
     }
+    if (jaTemConta) updates.ja_tem_conta = true;
     if (opts.etapa === "perdido") {
       updates.etapa = "perdido";
     } else if (opts.etapa === "qualificando") {
@@ -290,6 +296,17 @@ export async function upsertLeadAndLog(opts: {
     handoff: Boolean(d.handoff),
     anuncio: toAdReferral(d.anuncio) ?? opts.referral ?? null,
   };
+}
+
+/** Stamp the 6h team-notice window on the lead. Never writes a phone into the doc id. */
+export async function recordHandoffNotified(leadId: string, at: number): Promise<void> {
+  if (!/^[A-Za-z0-9_-]{8,128}$/.test(leadId) || /^\d{8,}$/.test(leadId)) return;
+  const db = getDb();
+  if (!db) return;
+  await db.collection("leads").doc(leadId).set(
+    { handoff_notified_at: at, updated_at: Timestamp.now() },
+    { merge: true },
+  );
 }
 
 async function applyExtraction(

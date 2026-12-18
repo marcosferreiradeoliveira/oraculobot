@@ -1,11 +1,14 @@
+import { extractQualification, alreadyDeliveredEditais } from "./catalog.js";
+import { leadHasAccount, pathAlreadyExplained } from "./cta.js";
 import { isOptOutText } from "./optout.js";
+import { isPrefilledCtwaMessage } from "./referral.js";
 import type { Contact } from "./store.js";
 
 export const FOLLOWUP_24_TEXT =
   "O próximo passo é cadastrar o projeto no Oráculo pra IA avaliar. São 6 avaliações grátis, sem cartão: oraculocultural.com.br/comece\n\nSe quiser, me conta a área do projeto que eu também te mostro os editais abertos.";
 
 export const FOLLOWUP_48_TEXT =
-  "Se ainda não avaliou o projeto, entra neste link e usa as 6 avaliações grátis (sem cartão): oraculocultural.com.br/comece\n\nSe travar em algum passo, me fala que eu te mostro como fazer.";
+  "Sigo daqui no que você me contou. Quando puder, responde que a gente continua.";
 
 export const FU48_TEMPLATE_NAME = "oraculo_retomada_cadastro";
 export const FU48_TEMPLATE_LANG = "pt_BR";
@@ -157,7 +160,38 @@ export function comeceSentTs(c: Contact): number | null {
 }
 
 export function hasSignupMention(c: Contact): boolean {
-  return c.messages.some((m) => m.role === "user" && SIGNED_UP_RE.test(m.content));
+  return Boolean(c.jaTemConta) || leadHasAccount(c.messages) || c.messages.some((m) => m.role === "user" && SIGNED_UP_RE.test(m.content));
+}
+
+/** Área e estado, editais, caminho explicado, link já enviado ou conta criada. */
+export function conversationDeveloped(c: Contact): boolean {
+  if (c.jaTemConta || hasSignupMention(c) || comeceSentTs(c)) return true;
+  if (alreadyDeliveredEditais(c.messages) || pathAlreadyExplained(c.messages)) return true;
+  const q = extractQualification(c.messages);
+  return Boolean(q.area && q.uf);
+}
+
+const AREA_LABEL: Record<string, string> = {
+  musica: "música",
+  audiovisual: "audiovisual",
+  teatro: "teatro",
+  danca: "dança",
+  "artes visuais": "artes visuais",
+  patrimonio: "patrimônio",
+  circo: "circo",
+  literatura: "literatura",
+  artesanato: "artesanato",
+};
+
+/** Follow-up depois que o papo andou, ou depois que o link já saiu. Sem /comece e sem oferta. */
+export function followupContinueText(c: Contact): string {
+  const q = extractQualification(c.messages);
+  const area = q.area ? AREA_LABEL[q.area] || q.area : "";
+  if (area && q.uf) return `Sigo no seu projeto de ${area} em ${q.uf}. Quando puder, a gente continua daqui.`;
+  if (area) return `Sigo na área de ${area}. Quando puder, me diz o estado do projeto.`;
+  const last = [...c.messages].reverse().find((m) => m.role === "user" && !isPrefilledCtwaMessage(m.content));
+  if (last && last.content.trim()) return FOLLOWUP_48_TEXT;
+  return FOLLOWUP_48_TEXT;
 }
 
 export function hasOptOut(c: Contact): boolean {
@@ -198,7 +232,14 @@ export function plannedFollowups(c: Contact): FollowupPlan[] {
   const out: FollowupPlan[] = [];
   if (!c.followUp24SentAt && awaitingUserReply(c)) {
     const dueAt = fu24DueAt(inbound);
-    if (dueAt != null) out.push({ kind: "fu24", text: FOLLOWUP_24_TEXT, dueAt, channel: "text" });
+    if (dueAt != null) {
+      out.push({
+        kind: "fu24",
+        text: conversationDeveloped(c) ? followupContinueText(c) : FOLLOWUP_24_TEXT,
+        dueAt,
+        channel: "text",
+      });
+    }
   }
   const comece = comeceSentTs(c);
   if (!c.followUp48SentAt && comece != null && !hasSignupMention(c)) {
@@ -206,7 +247,7 @@ export function plannedFollowups(c: Contact): FollowupPlan[] {
     if (dueAt != null) {
       out.push({
         kind: "fu48",
-        text: FOLLOWUP_48_TEXT,
+        text: followupContinueText(c),
         dueAt,
         channel: followupChannel("fu48", c, dueAt),
       });

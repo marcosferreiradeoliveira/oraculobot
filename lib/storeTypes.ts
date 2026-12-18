@@ -19,8 +19,14 @@ export type Contact = {
   reativacaoSentAt?: number;
   /** Epoch ms when the conversation was handed off to a human. Follow-ups stay off. */
   handoffAt?: number;
+  /** Epoch ms of the last team WhatsApp notice. Blocks another notice for 6 hours. */
+  handoffNotifiedAt?: number;
   /** Epoch ms when the demo/booking offer was sent. */
   demoOfferedAt?: number;
+  /** The person said they already created an account, registered, or evaluated. Never cleared. */
+  jaTemConta?: boolean;
+  /** Firestore lead id. Never a phone number. */
+  crmLeadId?: string;
 };
 export type Handoff = {
   wa_id: string;

@@ -46,6 +46,8 @@ import { isEditaisCta } from "./optout.js";
 import { HANDOFF_MESSAGE, SYSTEM_PROMPT } from "./prompt.js";
 export { HANDOFF_MESSAGE };
 import { isPrefilledCtwaMessage, type ConversaOrigem } from "./referral.js";
+
+export type ReplyContext = { jaTemConta?: boolean; leadId?: string };
 import type { ChatMessage } from "./store.js";
 import { applyOraculoUtms } from "./utm.js";
 
@@ -85,9 +87,15 @@ export const SIGNUP_HELP_QUESTION = "Quer que eu te mostre como cadastrar o proj
 export const EDITAIS_CTA_OPENING =
   "Beleza! Posso te ajudar a deixar o seu projeto mais forte para os editais. Me diz a sua área: música, audiovisual, teatro, dança, artes visuais, patrimônio ou outra?";
 
-/** Primeira resposta do anúncio. Sem link. A frase "não avalio" só entra depois. */
+/** Primeira resposta do anúncio. Pelo nome, sem "assistente virtual" e sem link. */
 export const ANUNCIO_OPENING =
-  "Oi! Aqui é a Fernanda, assistente virtual do Oráculo Cultural. Esse final de ano é a hora de ajustar o seu projeto para os editais que estão vindo, e a avaliação é grátis. Me diz a sua área: música, audiovisual, teatro, dança, artes visuais, patrimônio ou outra?";
+  "Oi! Aqui é a Fernanda, do Oráculo Cultural. Esse final de ano é a hora de ajustar o seu projeto para os editais que estão vindo, e a avaliação é grátis. Me diz a sua área: música, audiovisual, teatro, dança, artes visuais, patrimônio ou outra?";
+
+export const BOT_IDENTITY_TEXT =
+  "Sou a Fernanda, assistente virtual do Oráculo Cultural. Não sou uma pessoa.";
+
+const ASKS_IF_BOT_RE =
+  /rob[oô]|voc[eê]s?\s+[eé]\s+(um |uma )?(bot|ia|pessoa|humana|humano|gente)|intelig[eê]ncia artificial|\bé um bot\b/i;
 
 function isArrivalTurn(history: ChatMessage[]): boolean {
   if (history.some((m) => m.role === "assistant")) return false;
@@ -123,15 +131,20 @@ const CONTINUE_LINE = "Pode me contar mais, que eu sigo daqui.";
 /**
  * Trava única antes do envio: marcadores, explicação repetida, /comece só no fechamento.
  */
-export function shapeOutbound(text: string, history: ChatMessage[] = [], origem: ConversaOrigem = "outro"): string {
+export function shapeOutbound(
+  text: string,
+  history: ChatMessage[] = [],
+  origem: ConversaOrigem = "outro",
+  ctx: ReplyContext = {},
+): string {
   const guarded = guardOutbound(sanitizeReply(text), history);
   if (guarded.stripped || guarded.replaced) {
     console.info(JSON.stringify({ event: "outbound_guard", stripped: guarded.stripped, replaced: guarded.replaced, reasons: guarded.reasons }));
   }
   const noRouanet = suppressDisallowedRouanet(guarded.text, history);
   const deduped = stripRepeatedExplanations(noRouanet, history);
-  const windowed = enforceComeceWindow(deduped, history);
-  return applyOraculoUtms(windowed, origem).trim();
+  const windowed = enforceComeceWindow(deduped, history, ctx);
+  return applyOraculoUtms(windowed, origem, ctx.leadId).trim();
 }
 
 function finishReply(
@@ -139,8 +152,9 @@ function finishReply(
   origem: ConversaOrigem,
   extra?: { handoff?: true; summary?: string; demoOffered?: boolean },
   history: ChatMessage[] = [],
+  ctx: ReplyContext = {},
 ): BotReply {
-  const shaped = shapeOutbound(text, history, origem);
+  const shaped = shapeOutbound(text, history, origem, ctx);
   if (extra?.handoff) {
     const fallback = isHandoffEnabled() ? HANDOFF_LEAD_MESSAGE : HANDOFF_MESSAGE;
     return { text: shaped || fallback, handoff: true, summary: extra.summary, demoOffered: extra.demoOffered };
@@ -158,6 +172,7 @@ export async function generateReply(
   origem: ConversaOrigem = "outro",
   catalogBlock?: string | null,
   qualifyHint?: string | null,
+  ctx: ReplyContext = {},
 ): Promise<BotReply> {
   const last = history[history.length - 1]?.content ?? "";
   if (immediateHandoff(last) || (isHandoffEnabled() && isHotLeadHandoff(last))) {
@@ -166,41 +181,44 @@ export async function generateReply(
   }
   // Imagem, áudio, vídeo ou documento: só diz que não vê imagem nem ouve áudio e pede texto.
   if (isMediaInbound(last)) {
-    return finishReply(formatMediaOnlyTextReply(history), origem, undefined, history);
+    return finishReply(formatMediaOnlyTextReply(history), origem, undefined, history, ctx);
   }
   // Chegada do anúncio, inclusive "Oi! Quero avaliar meu projeto no Oráculo."
   if (isArrivalTurn(history)) {
-    return finishReply(ANUNCIO_OPENING, "anuncio_whatsapp", undefined, history);
+    return finishReply(ANUNCIO_OPENING, "anuncio_whatsapp", undefined, history, ctx);
+  }
+  if (ASKS_IF_BOT_RE.test(last)) {
+    return finishReply(BOT_IDENTITY_TEXT, origem, undefined, history, ctx);
   }
   // Projeto colado ou pedido de avaliação/nota no chat: a Fernanda não avalia por aqui.
   if (asksOrPastesProjectForEvaluation(last) && !isPasteStruggle(last)) {
-    return finishReply(NO_CHAT_EVALUATION_TEXT, origem, undefined, history);
+    return finishReply(NO_CHAT_EVALUATION_TEXT, origem, undefined, history, ctx);
   }
   const activePath = pickActiveCtaPath(history);
   if (activePath === "paste-stuck") {
-    return finishReply(formatPasteHelpStillStuck(), origem, undefined, history);
+    return finishReply(formatPasteHelpStillStuck(), origem, undefined, history, ctx);
   }
   if (activePath === "paste-help") {
-    return finishReply(formatPasteHelp(history), origem, undefined, history);
+    return finishReply(formatPasteHelp(history), origem, undefined, history, ctx);
   }
   if (activePath === "url-share") {
-    return finishReply(formatUrlShareReply(history), origem, undefined, history);
+    return finishReply(formatUrlShareReply(history), origem, undefined, history, ctx);
   }
   if (activePath === "rewrite") {
     // 16/12 09:59: pedido de resumo não gera texto do projeto no chat.
-    return finishReply(formatRewriteReply(history), origem, undefined, history);
+    return finishReply(formatRewriteReply(history), origem, undefined, history, ctx);
   }
   if (activePath === "already-sent") {
-    return finishReply(formatAlreadySentReply(history), origem, undefined, history);
+    return finishReply(formatAlreadySentReply(history), origem, undefined, history, ctx);
   }
   const qualification = extractQualification(history);
   const wantsEditais = isEditaisCta(last);
   if (wantsEditais && !qualification.area) {
-    return finishReply(EDITAIS_CTA_OPENING, origem, undefined, history);
+    return finishReply(EDITAIS_CTA_OPENING, origem, undefined, history, ctx);
   }
   const nextSlot = nextQualificationSlot(qualification);
   if (nextSlot === "estado") {
-    return finishReply(EDITAIS_UF_QUESTION, origem, undefined, history);
+    return finishReply(EDITAIS_UF_QUESTION, origem, undefined, history, ctx);
   }
   // Área respondida com texto não reconhecido + estado informado: entrega sem edital, sem deixar o modelo inventar.
   if (
@@ -211,7 +229,7 @@ export async function generateReply(
     const text = toldAboutProject(history)
       ? NO_EDITAL_TOLD_TEXT
       : formatNoEditalDelivery({ areaLabel: freeAreaLabel(history), uf: q0.uf });
-    return finishReply(text, origem, undefined, history);
+    return finishReply(text, origem, undefined, history, ctx);
   }
   const deliveredAlready = alreadyDeliveredEditais(history);
   if (isEditaisQualificationReady(qualification) && !deliveredAlready) {
@@ -221,9 +239,9 @@ export async function generateReply(
       shouldOfferDemo({ history, qualification, deliveredEditais: true })
     ) {
       const offer = formatDemoOfferMessage();
-      if (offer) return finishReply(`${delivery}\n\n${offer}`, origem, { demoOffered: true }, history);
+      if (offer) return finishReply(`${delivery}\n\n${offer}`, origem, { demoOffered: true }, history, ctx);
     }
-    return finishReply(delivery, origem, undefined, history);
+    return finishReply(delivery, origem, undefined, history, ctx);
   }
   // Lei Rouanet só depois da entrega sem edital, se a pessoa perguntar de edital aberto.
   // Reciclagem, ONG pequena e tema fora da cultura não recebem esse texto.
@@ -233,17 +251,17 @@ export async function generateReply(
     asksAboutOpenEditais(last) &&
     rouanetAllowed(history)
   ) {
-    return finishReply(ROUANET_LATER_TEXT, origem, undefined, history);
+    return finishReply(ROUANET_LATER_TEXT, origem, undefined, history, ctx);
   }
   if (isDemoOfferEnabled() && shouldOfferDemo({ history, qualification, deliveredEditais: deliveredAlready })) {
     const offer = formatDemoOfferMessage();
-    if (offer) return finishReply(offer, origem, { demoOffered: true }, history);
+    if (offer) return finishReply(offer, origem, { demoOffered: true }, history, ctx);
   }
   if (activePath === "ack") {
     if (nextSlot === "area" && !alreadySentComece(history) && !deliveredAlready) {
-      return finishReply(EDITAIS_CTA_OPENING, origem, undefined, history);
+      return finishReply(EDITAIS_CTA_OPENING, origem, undefined, history, ctx);
     }
-    return finishReply(formatAckCta(history), origem, undefined, history);
+    return finishReply(formatAckCta(history), origem, undefined, history, ctx);
   }
   const qualifyPrefix = qualifyHint?.trim() ? `${qualifyHint.trim()}\n\n` : "";
   const catalogPrefix = catalogBlock?.trim() ? `${catalogBlock.trim()}\n\n` : "";
@@ -268,9 +286,9 @@ export async function generateReply(
       return { text: HANDOFF_LEAD_MESSAGE, handoff: true, summary };
     }
     const visibleText = visible.replace(/\*\*(.+?)\*\*/g, "*$1*").trim();
-    return finishReply(visibleText, origem, { handoff: true, summary }, history);
+    return finishReply(visibleText, origem, { handoff: true, summary }, history, ctx);
   }
-  return finishReply(ensureActiveClose(out.replace(/\*\*(.+?)\*\*/g, "*$1*")), origem, undefined, history);
+  return finishReply(ensureActiveClose(out.replace(/\*\*(.+?)\*\*/g, "*$1*")), origem, undefined, history, ctx);
 }
 
 async function buildEditaisDelivery(

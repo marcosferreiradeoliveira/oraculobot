@@ -114,7 +114,7 @@ check("4 parecer/nota no chat trocado pela entrega sem edital", g4c.replaced && 
 console.log("\n===== 5) abertura do anúncio =====");
 const r5a = (await generateReply([u(PREFILLED_CTWA_TEXT, 1)], undefined, "anuncio_whatsapp", null, null)).text;
 console.log(r5a);
-check("5 abertura se apresenta como assistente virtual", /assistente virtual do Oráculo Cultural/.test(r5a));
+check("5 abertura se apresenta como Fernanda, sem anunciar assistente virtual", /Aqui é a Fernanda/.test(r5a) && !/assistente virtual/i.test(r5a));
 check("5 abertura sem link", !/https?:\/\/|oraculocultural\.com\.br/i.test(r5a));
 check("5 abertura não promete mostrar editais", !/te mostro|editais abertos|tem edital aberto/i.test(r5a));
 check("5 abertura pergunta só a área e lista áreas", /área/i.test(r5a) && /música, audiovisual, teatro/.test(r5a) && !/estado/i.test(r5a) && (r5a.match(/\?/g) || []).length === 1);
